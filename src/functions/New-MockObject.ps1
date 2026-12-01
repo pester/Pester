@@ -109,9 +109,10 @@
     }
 
     if ($null -ne $Properties -and $Properties.Count -gt 0) {
-        # Add-Member -PassThru returns the PSObject that holds the new members. Keeping that object, rather than
-        # adding to $mock.PSObject.Properties, keeps the properties when the mock is passed through
-        # Select-Object -ExpandProperty. See https://github.com/pester/Pester/issues/2393.
+        # Use Add-Member, not $mock.PSObject.Properties.Add([Pester.Factory]::CreateNoteProperty(...)). Passing a
+        # value to a .NET method unwraps its PSObject, and Select-Object -ExpandProperty wraps a bare value in a new
+        # PSObject that doesn't see members added to it earlier, so a nested mock's properties were lost.
+        # Add-Member keeps the value's PSObject, and -PassThru returns this mock as a PSObject. See #2393.
         $mock = & $SafeCommands['Add-Member'] -InputObject $mock -NotePropertyMembers $Properties -Force -PassThru
     }
 
