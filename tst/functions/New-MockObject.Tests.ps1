@@ -115,4 +115,36 @@ Describe 'New-MockObject' {
             $mockedProcess.Id | Should-HaveType ([int])
         }
     }
+
+    Context 'Properties and Select-Object' {
+        # https://github.com/pester/Pester/issues/2393
+        It 'Keeps a property when the mock is passed through Select-Object -ExpandProperty' {
+            $mockObject = New-MockObject -Type object -Properties @{ Name = 'Value' }
+
+            $mockObject | Select-Object -ExpandProperty Name | Should-Be 'Value'
+        }
+
+        It 'Keeps the property of a nested mock when it is expanded with Select-Object -ExpandProperty' {
+            $mockObject = New-MockObject -Type object -Properties @{
+                Nested = New-MockObject -Type object -Properties @{ Name = 'Value' }
+            }
+
+            $mockObject.Nested.Name | Should-Be 'Value'
+            $mockObject | Select-Object -ExpandProperty Nested | Select-Object -ExpandProperty Name | Should-Be 'Value'
+        }
+
+        It 'Accepts an empty Properties hashtable' {
+            $mockObject = New-MockObject -Type object -Properties @{}
+
+            $mockObject | Should-HaveType ([object])
+        }
+
+        It 'Replaces a property that is already defined' {
+            $o = [PSCustomObject]@{ Name = 'Original' }
+            $mockObject = New-MockObject -InputObject $o -Properties @{ Name = 'Mocked' }
+
+            $mockObject.Name | Should-Be 'Mocked'
+            @($mockObject.PSObject.Properties.Where({ $_.Name -eq 'Name' })).Count | Should-Be 1
+        }
+    }
 }

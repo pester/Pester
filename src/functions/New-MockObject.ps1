@@ -108,13 +108,11 @@
         [System.Runtime.Serialization.Formatterservices]::GetUninitializedObject($Type)
     }
 
-    if ($null -ne $Properties) {
-        foreach ($property in $Properties.GetEnumerator()) {
-            if ($mock.PSObject.Properties.Item($property.Key)) {
-                $mock.PSObject.Properties.Remove($property.Key)
-            }
-            $mock.PSObject.Properties.Add([Pester.Factory]::CreateNoteProperty($property.Key, $property.Value))
-        }
+    if ($null -ne $Properties -and $Properties.Count -gt 0) {
+        # Add-Member -PassThru returns the PSObject that holds the new members. Keeping that object, rather than
+        # adding to $mock.PSObject.Properties, keeps the properties when the mock is passed through
+        # Select-Object -ExpandProperty. See https://github.com/pester/Pester/issues/2393.
+        $mock = & $SafeCommands['Add-Member'] -InputObject $mock -NotePropertyMembers $Properties -Force -PassThru
     }
 
     if ($null -ne $Methods) {
