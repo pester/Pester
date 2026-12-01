@@ -109,11 +109,13 @@
     }
 
     if ($null -ne $Properties -and $Properties.Count -gt 0) {
-        # Use Add-Member, not $mock.PSObject.Properties.Add([Pester.Factory]::CreateNoteProperty(...)). Passing a
-        # value to a .NET method unwraps its PSObject, and Select-Object -ExpandProperty wraps a bare value in a new
-        # PSObject that doesn't see members added to it earlier, so a nested mock's properties were lost.
-        # Add-Member keeps the value's PSObject, and -PassThru returns this mock as a PSObject. See #2393.
-        $mock = & $SafeCommands['Add-Member'] -InputObject $mock -NotePropertyMembers $Properties -Force -PassThru
+        # Add-Member keeps the value's PSObject, which a .NET call like CreateNoteProperty strips, and -PassThru returns the
+        # mock as a PSObject, so a nested mock's members survive Select-Object -ExpandProperty. See #2393.
+        $mock = & $SafeCommands['Add-Member'] -InputObject $mock -NotePropertyMembers $Properties -Force -PassThru -ErrorAction Stop
+    }
+    else {
+        # Wrapped either way, so a nested mock with only -Methods keeps them too.
+        $mock = [psobject]::AsPSObject($mock)
     }
 
     if ($null -ne $Methods) {
