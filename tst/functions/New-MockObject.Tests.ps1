@@ -133,6 +133,14 @@ Describe 'New-MockObject' {
             $mockObject | Select-Object -ExpandProperty Nested | Select-Object -ExpandProperty Name | Should-Be 'Value'
         }
 
+        It 'Keeps the type and methods of a typed mock that has properties' {
+            $mockObject = New-MockObject -Type ([System.Diagnostics.Process]) -Properties @{ Id = 123 } -Methods @{ Kill = { 'killed' } }
+
+            $mockObject | Should-HaveType ([System.Diagnostics.Process])
+            $mockObject.Id | Should-Be 123
+            $mockObject.Kill() | Should-Be 'killed'
+        }
+
         It 'Accepts an empty Properties hashtable' {
             $mockObject = New-MockObject -Type object -Properties @{}
 
