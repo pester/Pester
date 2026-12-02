@@ -17,6 +17,28 @@ Describe "Should-Throw" {
         { { Write-Error "fail!" } | Should-Throw -AllowNonTerminatingError } | Verify-AssertionFailed
     }
 
+    It "Ignores a non-terminating error and reports the terminating one when -AllowNonTerminatingError is specified" {
+        $err = { Write-Error "ignored"; throw "real" } | Should-Throw -AllowNonTerminatingError
+        # The ignored error used to come back next to the reported one, because the redirect sat
+        # on the assignment and the error escaped it into the assertion's own output (#3092).
+        @($err).Count | Verify-Equal 1
+        $err.Exception.Message | Verify-Equal "real"
+    }
+
+    It "Lets the script block run past a non-terminating error when -AllowNonTerminatingError is specified" {
+        # A hashtable, because the script block is invoked in its own scope and an assignment
+        # to a plain variable there does not reach this one.
+        $state = @{ Reached = $false }
+        $null = { Write-Error "ignored"; $state.Reached = $true; throw "real" } | Should-Throw -AllowNonTerminatingError
+        $state.Reached | Verify-True
+    }
+
+    It "Stops the script block on a non-terminating error when -AllowNonTerminatingError is not specified" {
+        $state = @{ Reached = $false }
+        $null = { Write-Error "fail!"; $state.Reached = $true } | Should-Throw
+        $state.Reached | Verify-False
+    }
+
     It 'Supports positional ExceptionMessage, FullyQualifiedErrorId and ExceptionType, with Because named' {
         { Write-Error -Message 'MockErrorMessage' -ErrorId 'MockErrorId' -Category 'InvalidOperation' -TargetObject 'MockTargetObject' -ErrorAction 'Stop' } |
             Should-Throw 'MockErrorMessage' 'MockErrorId' ([Microsoft.PowerShell.Commands.WriteErrorException]) -Because 'MockBecauseString'
