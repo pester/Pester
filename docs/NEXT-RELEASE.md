@@ -32,14 +32,16 @@ the reason reaches the result object and the reports. A configuration mistake is
 instead of a warning that scrolls past in CI, and one conversion names every problem it found
 instead of stopping at the first. Several assertions used to finish without asserting anything
 when the input was not a shape they handle, and they fail now, so a test of yours that was not
-testing anything will start failing. A `Should -Invoke` failure points at the line that made the
-call instead of the line the `Mock` was defined on. And the experimental parallel runner stopped
-failing to import modules.
+testing anything will start failing. `Mock` takes `-Aggregate`, which makes a mock of a command that
+aggregates the pipeline return once instead of once per piped item. A `Should -Invoke` failure
+points at the line that made the call instead of the line the `Mock` was defined on. And the
+experimental parallel runner stopped failing to import modules.
 
 - [What's new?](#6.3.0-whats-new)
   - [Say why a test is skipped](#6.3.0-say-why-a-test-is-skipped)
   - [A bad configuration is an error, and it names every problem](#6.3.0-a-bad-configuration-is-an-error)
   - [Assertions stop passing on input they cannot judge](#6.3.0-assertions-stop-passing)
+  - [Mock a command that aggregates the pipeline](#6.3.0-mock-a-command-that-aggregates-the-pipeline)
   - [A mock failure points at the call site](#6.3.0-a-mock-failure-points-at-the-call-site)
 - [Experimental features](#6.3.0-experimental-features)
   - [Every parallel worker gets its own session state](#6.3.0-every-parallel-worker-gets-its-own-session-state)
@@ -162,6 +164,57 @@ And an expected value that is neither a type nor a type name passed:
 ```
 
 Both say what is actually wrong now.
+
+### <a id="6.3.0-mock-a-command-that-aggregates-the-pipeline"></a>Mock a command that aggregates the pipeline
+
+A command that takes pipeline input and returns once from its `end` block could not be mocked.
+`MockWith` runs once per piped item, so the mock returned one object per input where the real
+command returns one, and `Should -Invoke` counted one call per item.
+
+```powershell
+function outer { 1..3 | inner }
+function inner {
+    param ([Parameter(ValueFromPipeline)] $InputObject)
+    "RETURN"   # implicit end block, runs once
+}
+
+Mock inner { "FOO" }
+@(outer).Count   # 3, the real inner returns 1
+```
+
+`Mock` takes `-Aggregate` now. The process block only collects the pipeline, and `MockWith` runs
+once from the end block over everything it collected.
+
+```powershell
+Mock inner { "FOO" } -Aggregate
+@(outer).Count   # 1
+```
+
+The collected input is piped into `MockWith`, so it is there as `$input`, and `MockWith` can have
+its own `begin`, `process` and `end` blocks, like the real command.
+
+```powershell
+Mock Save-State { "saved $(@($input).Count) items" } -Aggregate
+1..3 | Save-State   # "saved 3 items"
+```
+
+`Should -Invoke` counts one call per pipeline, and the parameter filter sees the whole collected
+input bound to the pipeline parameter, so you can assert on all of it at once:
+
+```powershell
+Should -Invoke inner -Times 1 -Exactly -ParameterFilter { $InputObject -contains 2 }
+```
+
+All mocks for one command have to be the same kind. A per-call mock records one call per item and
+an `-Aggregate` mock records one call per pipeline, and mixing the two for the same command would
+put both granularities in the call history, which `Should -Invoke` cannot count coherently. It is
+rejected when the second mock is defined. The check looks at the current scope only, so a
+parent-scope `-Aggregate` mock and a child-scope per-call mock for the same command get past it,
+and then the count under `Should -Invoke -Scope Describe` is confusing.
+
+Piping to a mocked native application cannot be asserted on by parameter name, a native
+application has no `ValueFromPipeline` parameter so nothing binds by name. The input is still
+collected and piped into `MockWith`.
 
 ### <a id="6.3.0-a-mock-failure-points-at-the-call-site"></a>A mock failure points at the call site
 
@@ -346,11 +399,12 @@ Thank you to everyone who filed issues and sent fixes.
 migrating the test suite to the v6 assertions, @dleontev for the `Run.RepoRoot` documentation, and
 @corbob, whose work on the skip reason this release finally finished.
 
-@AlonGvili for asking for the skip reason in the first place, @rcarpenter79 for the invalid NUnit
-report, @SESEric for the shadowed verifiable mock, @kborowinski for the duplicated parallel
-warnings, @ReneRebsdorf and @jazzdelightsme for the parallel import failure, @iRon7 for the
-templates, @LethiferousMoose for `Should-BeCollection` ignoring item order, @briantist for the JUnit
-`classname`, and @frottke for the `Should-Throw` culture bug.
+@AlonGvili for asking for the skip reason in the first place, @fsackur for the mock that could not
+aggregate the pipeline, @rcarpenter79 for the invalid NUnit report, @SESEric for the shadowed
+verifiable mock, @kborowinski for the duplicated parallel warnings, @ReneRebsdorf and
+@jazzdelightsme for the parallel import failure, @iRon7 for the templates, @LethiferousMoose for
+`Should-BeCollection` ignoring item order, @briantist for the JUnit `classname`, and @frottke for
+the `Should-Throw` culture bug.
 
 ## <a id="6.3.0-questions"></a>Questions?
 
