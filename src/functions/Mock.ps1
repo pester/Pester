@@ -1,4 +1,4 @@
-
+﻿
 # Module-scope marker used to make Should throw (instead of recording a failure) when it runs
 # inside a Mock ParameterFilter. Initialized once so the hot save/restore in Test-ParameterFilter
 # and the read in Set-AssertionPassResult can access it directly instead of via Get-Variable, and
@@ -223,6 +223,10 @@ function Create-MockHook ($contextInfo, $InvokeMockCallback) {
         Aliases                 = [Collections.Generic.List[object]]@($commandName)
         BootstrapFunctionName   = $mockName
         IsGlobal                = $false
+        # Greater than zero while this mock's MockWith body is on the stack. A call to the mocked
+        # command from inside its own body then goes to the original command instead of back into the
+        # mock, which used to recurse until PowerShell's call depth limit. (#3097)
+        ExecutingBehaviorDepth  = 0
         # The run that created this mock. A global mock installs a script-scope bootstrap alias in this
         # run, and if that alias leaks into a nested Invoke-Pester run, the bootstrap compares this id to
         # the currently executing run and defers to the original command when they differ (see Invoke-Mock).
@@ -1345,7 +1349,15 @@ function ExecuteBehavior {
     if ($PesterPreference.Debug.WriteDebugMessages.Value) {
         Write-ScriptBlockInvocationHint -Hint "Mock - of command $CommandName$(if ($ModuleName) { "from module $ModuleName"})" -ScriptBlock ($behavior.ScriptBlock)
     }
-    & $scriptBlock @splat
+    # A counter and not a flag: the body can reach this mock again through a command it calls, and
+    # every level has to be unwound before the mock takes calls again. (#3097)
+    $Hook.ExecutingBehaviorDepth++
+    try {
+        & $scriptBlock @splat
+    }
+    finally {
+        $Hook.ExecutingBehaviorDepth--
+    }
     if ($PesterPreference.Debug.WriteDebugMessages.Value) {
         Write-PesterDebugMessage -Scope Mock "Behavior for$(if ($ModuleName) { " $ModuleName -"}) $CommandName was executed."
     }

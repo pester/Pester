@@ -1091,6 +1091,50 @@ function Should-InvokeAssertion {
 Set-ShouldOperatorHelpMessage -OperatorName Invoke `
     -HelpMessage 'Checks if a Mocked command has been called a certain number of times and throws an exception if it has not.'
 
+# The original command runs this many scopes below the code that called the mocked command: the
+# bootstrap function, this dispatcher, Invoke-InMockScope, and the script block it invokes. A -Scope
+# the caller wrote counts from the caller, so a routed call has to add this distance. Pinned by the
+# tests in Mock.Tests.ps1 that assert -Scope 1 reaches the caller, because adding or removing a
+# function between the bootstrap and that invocation changes it. (#3097)
+$script:RoutedScopeDistance = 5
+
+function Get-RoutedScopeValue {
+    # Returns the -Scope value to use for a routed call, or $null to leave the caller's value alone.
+    # Only a value that counts scopes is shifted. Global and Script do not count, and a -Scope that
+    # is not a PowerShell scope at all, such as Install-Module -Scope CurrentUser or an Azure
+    # resource path, must not be touched. (#3097)
+    param ($Command, $Scope)
+
+    # Only the built-in modules define -Scope as a count of scopes, and there it is always a string.
+    # The ones that mean something else use their own enum, like ConfigScope on
+    # Enable-ExperimentalFeature or ExecutionPolicyScope on Set-ExecutionPolicy.
+    if ($Command.ModuleName -notlike 'Microsoft.PowerShell.*') {
+        return $null
+    }
+
+    $scopeParameter = $Command.Parameters['Scope']
+    if ($null -eq $scopeParameter -or [string] -ne $scopeParameter.ParameterType) {
+        return $null
+    }
+
+    if ($Scope -is [int]) {
+        return $Scope + $script:RoutedScopeDistance
+    }
+
+    $text = "$Scope"
+    $number = 0
+    if ([int]::TryParse($text, [ref] $number) -and 0 -le $number) {
+        return $number + $script:RoutedScopeDistance
+    }
+
+    if ('local' -eq $text) {
+        # Local is the caller's own scope, which is the same as counting zero scopes up from it.
+        return $script:RoutedScopeDistance
+    }
+
+    return $null
+}
+
 function Invoke-Mock {
     [CmdletBinding()]
     param (
@@ -1126,25 +1170,56 @@ function Invoke-Mock {
         $Hook
     )
 
-    # A global mock is registered runspace-wide but still installs its bootstrap alias in the run that
-    # created it. When a nested Invoke-Pester run resolves that leaked alias, this dispatcher runs with the
-    # outer run's hook even though the mock does not belong to the nested run. Detect that by comparing the
-    # run that created the mock with the run that is currently executing, and defer to the original command
-    # so a global mock has no effect outside its own run (full isolation between nested runs).
+    # Two situations where this dispatcher behaves as if there were no mock at all and calls the
+    # original command.
+    $deferralReason = $null
     if ($Hook.IsGlobal -and $Hook.OwnerRunId -ne [Pester.GlobalMockHook]::CurrentRunId) {
+        # A global mock is registered runspace-wide but still installs its bootstrap alias in the run that
+        # created it. When a nested Invoke-Pester run resolves that leaked alias, this dispatcher runs with the
+        # outer run's hook even though the mock does not belong to the nested run. Detect that by comparing the
+        # run that created the mock with the run that is currently executing, and defer to the original command
+        # so a global mock has no effect outside its own run (full isolation between nested runs).
+        $deferralReason = "Global mock for $CommandName belongs to another Pester run (leaked into a nested run via its script-scope alias)"
+    }
+    elseif (0 -lt $Hook.ExecutingBehaviorDepth) {
+        # This mock's own MockWith body is on the stack, so the call came from inside the mock's
+        # implementation. Going back into the mock from there recursed until PowerShell's call depth
+        # limit, which took about twelve seconds and reported nothing about the mock. Inside its own
+        # body the command means the real command. (#3097)
+        $deferralReason = "Mock for $CommandName was called from inside its own MockWith body"
+    }
+
+    if ($null -ne $deferralReason) {
         if ('Process' -eq $FromBlock) {
             if ($PesterPreference.Debug.WriteDebugMessages.Value) {
-                Write-PesterDebugMessage -Scope MockCore "Global mock for $CommandName belongs to another Pester run (leaked into a nested run via its script-scope alias); calling the original command instead."
+                Write-PesterDebugMessage -Scope MockCore "$deferralReason; calling the original command instead."
             }
-            if ($null -ne $InputObject -and @($InputObject).Count -gt 0) {
-                # reproduce the original pipeline input; piping an empty collection would suppress the
-                # output of commands that do not take pipeline input (e.g. Get-Date), so only pipe when
-                # there is something to pipe.
-                $InputObject | & $Hook.OriginalCommand @BoundParameters @ArgumentList
+            # The original command has to run in the session state that called the mocked command. Run
+            # it from here and it runs in Pester's own module, whose scopes are a different lineage
+            # than the test's, so a -Scope on it never reaches the caller at all, at any number.
+            $boundForOriginal = $BoundParameters
+            if ($BoundParameters.ContainsKey('Scope')) {
+                $shiftedScope = Get-RoutedScopeValue -Command $Hook.OriginalCommand -Scope $BoundParameters['Scope']
+                if ($null -ne $shiftedScope) {
+                    $boundForOriginal = $BoundParameters.Clone()
+                    $boundForOriginal['Scope'] = $shiftedScope
+                }
             }
-            else {
-                & $Hook.OriginalCommand @BoundParameters @ArgumentList
+
+            $callOriginal = {
+                param ($______command, $______bound, $______args, $______input, $______pipe)
+                if ($______pipe) {
+                    # reproduce the original pipeline input; piping an empty collection would suppress the
+                    # output of commands that do not take pipeline input (e.g. Get-Date), so only pipe when
+                    # there is something to pipe.
+                    $______input | & $______command @______bound @______args
+                }
+                else {
+                    & $______command @______bound @______args
+                }
             }
+            $hasPipelineInput = $null -ne $InputObject -and @($InputObject).Count -gt 0
+            Invoke-InMockScope -SessionState $Hook.CallerSessionState -ScriptBlock $callOriginal -Arguments @($Hook.OriginalCommand, $boundForOriginal, $ArgumentList, $InputObject, $hasPipelineInput)
         }
         return
     }

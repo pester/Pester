@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 BeforeAll {
     $PSDefaultParameterValues = @{ 'Should:ErrorAction' = 'Stop' }
     function FunctionUnderTest {
@@ -3580,5 +3580,129 @@ Describe 'Usage of Alias in DynamicParams' {
 
             Should -Invoke Test-DynamicParam -Exactly 1 -Scope It
         }
+    }
+}
+
+Describe 'Calling a mocked command from inside its own MockWith body' {
+    # https://github.com/pester/Pester/issues/3097
+    # The body used to resolve the mocked command back to the mock, so a body that forwarded to the
+    # real command recursed until PowerShell's call depth limit, which took about twelve seconds and
+    # reported nothing about the mock. Inside its own body the command now means the real command.
+    BeforeAll {
+        function Get-Thing { 'real' }
+        function Get-ThingTwice { @(Get-Thing; Get-Thing) -join ',' }
+    }
+
+    It 'calls the real command instead of recursing' {
+        Mock Get-Thing { 'mocked:' + (Get-Thing) }
+
+        Get-Thing | Should -Be 'mocked:real'
+    }
+
+    It 'does not count the call the body makes' {
+        Mock Get-Thing { 'mocked:' + (Get-Thing) }
+
+        $null = Get-Thing
+
+        # One call from the test. The call the body made went to the real command, so it is not a
+        # call on the mock.
+        Should -Invoke Get-Thing -Exactly 1 -Scope It
+    }
+
+    It 'still mocks the calls that come from outside the body' {
+        Mock Get-Thing { 'mocked:' + (Get-Thing) }
+
+        Get-ThingTwice | Should -Be 'mocked:real,mocked:real'
+    }
+
+    It 'leaves the mock in place after the body returns' {
+        Mock Get-Thing { 'mocked:' + (Get-Thing) }
+
+        $null = Get-Thing
+        # The depth is a counter that has to unwind, so a second call still reaches the mock.
+        Get-Thing | Should -Be 'mocked:real'
+    }
+
+    It 'routes to the real command when the mock was created in a module scope' {
+        $module = New-Module -Name ReentryModule {
+            function Get-ModuleThing { 'real' }
+            function Use-ModuleThing { 'used:' + (Get-ModuleThing) }
+        } | Import-Module -PassThru -Force
+
+        try {
+            InModuleScope ReentryModule {
+                Mock Get-ModuleThing { 'mocked:' + (Get-ModuleThing) }
+            }
+
+            Use-ModuleThing | Should -Be 'used:mocked:real'
+        }
+        finally {
+            $module | Remove-Module -Force
+        }
+    }
+
+    It 'keeps -Scope relative to the caller of the mocked command' {
+        function Set-Probe { Set-Variable -Name probe -Value 'set' -Scope 1 }
+
+        $probe = 'unset'
+        Set-Probe
+        $probe | Should -Be 'set' -Because 'without a mock, -Scope 1 from Set-Probe reaches this scope'
+
+        Mock Set-Variable { Set-Variable @PesterBoundParameters }
+
+        $probe = 'unset'
+        Set-Probe
+        # Pins the distance between the routed call and the caller of the mocked command. Adding or
+        # removing a function between the bootstrap and the invocation in Invoke-Mock breaks this.
+        $probe | Should -Be 'set' -Because 'a routed call has to land on the same scope as the real one'
+    }
+
+    It 'keeps -Scope relative to the caller for the other commands that count scopes' {
+        # -Scope means the same thing on every built-in command that has it, so narrowing the shift to
+        # Set-Variable would leave these reading and writing the wrong scope. Measured: with the shift
+        # limited to Set-Variable, Get-Variable -Scope 1 returned nothing and Set-Alias -Scope 1 left
+        # the alias out of reach.
+        function Read-Probe { Get-Variable -Name probe -Scope 1 -ValueOnly -ErrorAction Ignore }
+        function Add-ProbeAlias { Set-Alias -Name probealias -Value Get-Date -Scope 1 }
+
+        $probe = 'caller-value'
+        Mock Get-Variable { Get-Variable @PesterBoundParameters }
+        Mock Set-Alias { Set-Alias @PesterBoundParameters }
+
+        Read-Probe | Should -Be 'caller-value'
+        Add-ProbeAlias
+        Get-Command probealias -ErrorAction Ignore | Should -Not -BeNullOrEmpty
+    }
+
+    It 'does not touch a -Scope that is not a count of scopes' {
+        function Get-Scoped { param($Scope) "scope=$Scope" }
+        Mock Get-Scoped { 'mocked:' + (Get-Scoped -Scope $Scope) }
+
+        # -Scope outside the built-in modules is not a scope count, for example
+        # Install-Module -Scope CurrentUser, so the value reaches the real command as written.
+        Get-Scoped -Scope 2 | Should -Be 'mocked:scope=2'
+    }
+
+    It 'leaves every other mock in place inside the body' {
+        # Only the hook whose body is running is suppressed, because the depth lives on the hook and
+        # there is one hook per command. A different mocked command called from the body is still
+        # mocked, and its call still counts.
+        Mock Invoke-RestMethod { 'mocked-rest' }
+        Mock Get-Command { 'rest=' + (Invoke-RestMethod -Uri 'https://example.invalid') + ' self=' + (Get-Command -Name 'Get-Item').Name }
+
+        Get-Command -Name 'Get-Date' | Should -Be 'rest=mocked-rest self=Get-Item'
+
+        Should -Invoke Invoke-RestMethod -Exactly 1 -Scope It
+        # One call, from the test. The body's own call to Get-Command went to the real command.
+        Should -Invoke Get-Command -Exactly 1 -Scope It
+    }
+
+    It 'only routes the command the body is implementing' {
+        Mock Get-Thing { 'mocked:' + (Get-Thing) }
+        Mock Get-ThingTwice { 'twice:' + (Get-Thing) }
+
+        # Get-Thing is still mocked inside the body of Get-ThingTwice, because that body is not
+        # Get-Thing's own body.
+        Get-ThingTwice | Should -Be 'twice:mocked:real'
     }
 }
