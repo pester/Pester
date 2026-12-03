@@ -428,7 +428,7 @@ function New-NullOrEmptyForEachErrorRecord {
         $message += " If the data comes from a variable, check that the variable is assigned in BeforeDiscovery. A variable assigned in BeforeAll does not exist yet while -ForEach is evaluated, because that happens during discovery."
     }
 
-    $message += " If $given is expected, use -AllowNullOrEmptyForEach on this $CommandUsed, or set the Run.FailOnNullOrEmptyForEach configuration option to `$false to allow it for the whole run."
+    $message += " If $given is expected, use -AllowNullOrEmptyForEach on this $CommandUsed."
 
     New-PesterUserErrorRecord -Message $message
 }
