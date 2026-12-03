@@ -3657,6 +3657,23 @@ Describe 'Calling a mocked command from inside its own MockWith body' {
         $probe | Should -Be 'set' -Because 'a routed call has to land on the same scope as the real one'
     }
 
+    It 'keeps -Scope relative to the caller for the other commands that count scopes' {
+        # -Scope means the same thing on every built-in command that has it, so narrowing the shift to
+        # Set-Variable would leave these reading and writing the wrong scope. Measured: with the shift
+        # limited to Set-Variable, Get-Variable -Scope 1 returned nothing and Set-Alias -Scope 1 left
+        # the alias out of reach.
+        function Read-Probe { Get-Variable -Name probe -Scope 1 -ValueOnly -ErrorAction Ignore }
+        function Add-ProbeAlias { Set-Alias -Name probealias -Value Get-Date -Scope 1 }
+
+        $probe = 'caller-value'
+        Mock Get-Variable { Get-Variable @PesterBoundParameters }
+        Mock Set-Alias { Set-Alias @PesterBoundParameters }
+
+        Read-Probe | Should -Be 'caller-value'
+        Add-ProbeAlias
+        Get-Command probealias -ErrorAction Ignore | Should -Not -BeNullOrEmpty
+    }
+
     It 'does not touch a -Scope that is not a count of scopes' {
         function Get-Scoped { param($Scope) "scope=$Scope" }
         Mock Get-Scoped { 'mocked:' + (Get-Scoped -Scope $Scope) }
