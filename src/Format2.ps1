@@ -258,7 +258,10 @@ function Get-DisplayProperty2 ([Type]$Type) {
         'System.Diagnostics.Process'  = 'Id', 'Name'
         # DirectoryInfo and FileInfo have circular references (Root, Directory) that cause infinite recursion
         'System.IO.DirectoryInfo'     = 'Name', 'FullName'
-        'System.IO.FileInfo'          = 'Name', 'FullName', 'Length'
+        # No Length. It is what the file holds right now, so a test name built from a FileInfo
+        # changed whenever the file did, and a name that is not stable across runs cannot be matched
+        # to the same test's earlier results (#3102).
+        'System.IO.FileInfo'          = 'Name', 'FullName'
     }
 
     $exact = $propertyMap[$Type.FullName]

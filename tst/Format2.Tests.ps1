@@ -373,9 +373,11 @@ InPesterModuleScope {
             "$Actual" | Verify-Equal "Name FullName"
         }
 
-        It "Returns 'Name FullName Length' for FileInfo" {
+        It "Returns 'Name FullName' for FileInfo" {
+            # Length is left out on purpose, so that a test name built from a FileInfo does not change
+            # when the file's size does (#3102).
             $Actual = Get-DisplayProperty2 -Type ([System.IO.FileInfo])
-            "$Actual" | Verify-Equal "Name FullName Length"
+            "$Actual" | Verify-Equal "Name FullName"
         }
 
         # Regression test for https://github.com/pester/Pester/issues/2865
