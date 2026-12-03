@@ -78,6 +78,32 @@ function Should {
     )
 
     dynamicparam {
+        # Pester 3 and 4 wrote the operator without a dash: $x | Should Be $true. Parameter binding
+        # fails on that form with "Parameter set cannot be resolved", which names parameter sets and
+        # never mentions the syntax, so the reader goes looking for a typo in the assertion. Say what
+        # is actually wrong instead. Pester 5 had this message and it was removed in #2445, on the
+        # assumption that everyone arriving at Pester 6 had already seen it in Pester 5. A repository
+        # that is still pinned to Pester 4 lands on 6 without ever running 5. (#3101)
+        $invocationLine = if ($null -ne $MyInvocation -and 0 -le ($MyInvocation.OffsetInLine - 1)) {
+            $MyInvocation.Line.Substring($MyInvocation.OffsetInLine - 1)
+        }
+
+        # The legacy operator is a bare word right after Should. -Be does not match it, and neither
+        # does a value passed positionally, @splatting or a parenthesized expression, because the
+        # operator has to start with a letter.
+        if ($invocationLine -match '^\s*should\s+(?<Operator>[A-Za-z]\w*)') {
+            $legacySyntax = "Should $($Matches['Operator'])"
+            $supportedSyntax = "Should -$($Matches['Operator'])"
+
+            # Should Not Be becomes Should -Not -Be, with a dash on both, so look past Not.
+            if ('not' -eq $Matches['Operator'] -and $invocationLine -match '^\s*should\s+not\s+(?<Operator>[A-Za-z]\w*)') {
+                $legacySyntax = "Should Not $($Matches['Operator'])"
+                $supportedSyntax = "Should -Not -$($Matches['Operator'])"
+            }
+
+            throw "Legacy Should syntax (without dashes) is not supported. Use '$supportedSyntax' instead of '$legacySyntax'. See the migration guide at: https://pester.dev/docs/migrations/v4-to-v5"
+        }
+
         Get-AssertionDynamicParams
     }
 

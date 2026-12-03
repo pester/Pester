@@ -142,4 +142,46 @@ InPesterModuleScope {
             { Should -ActualValue @(1, 2, 3) -HaveCount 2 } | Verify-AssertionFailed
         }
     }
+
+    Describe 'Legacy Should syntax without dashes (#3101)' {
+        It 'names the dashed form of the operator' {
+            { 1 | Should Be 1 } | Should -Throw -ExpectedMessage "*Legacy Should syntax (without dashes) is not supported. Use 'Should -Be' instead of 'Should Be'.*"
+        }
+
+        It 'puts a dash on both words of Should Not Be' {
+            { 1 | Should Not Be 2 } | Should -Throw -ExpectedMessage "*Use 'Should -Not -Be' instead of 'Should Not Be'*"
+        }
+
+        It 'works for an operator that takes no value' {
+            { $null | Should BeNullOrEmpty } | Should -Throw -ExpectedMessage "*Use 'Should -BeNullOrEmpty' instead of 'Should BeNullOrEmpty'*"
+        }
+
+        It 'points at the v4 to v5 migration guide' {
+            { 1 | Should Be 1 } | Should -Throw -ExpectedMessage '*https://pester.dev/docs/migrations/v4-to-v5*'
+        }
+
+        It 'stays out of the way of a call broken across lines with backticks (#2138)' {
+            # The line continuation is what made this check trouble the first time. The old regex
+            # took any token after Should that was not a dash or an at sign, and a backtick is such a
+            # token, so a call formatted over several lines threw. The operator has to start with a
+            # letter now. This is the exact shape from #2138, which is why the check was removed in
+            # #2445, so it stays here as a test.
+            Should `
+                -ActualValue 1 `
+                -Be `
+                -ExpectedValue 1
+        }
+
+        It 'leaves the supported syntax alone' {
+            # The check looks at the text after Should, so every supported way of writing the call has
+            # to stay out of its way: a dashed operator, splatting, and -ActualValue.
+            1 | Should -Be 1
+            1 | Should -Not -Be 2
+
+            $splat = @{ ActualValue = 1; Be = $true; ExpectedValue = 1 }
+            Should @splat
+
+            Should -ActualValue 1 -Be -ExpectedValue 1
+        }
+    }
 }
