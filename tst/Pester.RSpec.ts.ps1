@@ -1866,13 +1866,51 @@ i -PassThru:$PassThru {
             $r.Containers[0].Result = 'Failed'
             $r.Containers[0].ErrorRecord.Exception | Verify-Type ([System.ArgumentException])
             $r.Containers[0].ErrorRecord.Exception.Message -match 'AllowNullOrEmptyForEach' | Verify-True
-            $r.Containers[0].ErrorRecord.Exception.Message -match 'FailOnNullOrEmptyForEach' | Verify-True
             # The message names the It, otherwise a file with more than one of them says nothing
             # about which one is wrong, and the reader only gets a line number in the trace (#3057).
             $r.Containers[0].ErrorRecord.Exception.Message -match "It 'i'" | Verify-True
             $r.Containers[0].ErrorRecord.FullyQualifiedErrorId | Verify-Equal 'PesterUserError'
             $r.Containers[1].Result = 'Failed'
             $r.Containers[1].ErrorRecord.Exception | Verify-Type ([System.ArgumentException])
+        }
+
+        t "The message for a `$null -ForEach says to check BeforeDiscovery, the one for an empty array does not" {
+            # $null and @() are different mistakes with different fixes. An empty array is usually a
+            # collection that really is empty, and -AllowNullOrEmptyForEach is the right answer. $null
+            # is usually a variable assigned in BeforeAll, which does not exist yet during discovery,
+            # and allowing it would keep those tests from ever running (#3096).
+            $sbEmpty = {
+                Describe 'd' {
+                    Context 'c' -ForEach @() {
+                        It 'i' { }
+                    }
+                }
+            }
+
+            $sbNull = {
+                Describe 'd' {
+                    # The same thing a variable assigned in BeforeAll gives during discovery, in a
+                    # file that does not run with Set-StrictMode. With strict mode on, reading the
+                    # unassigned variable throws before Pester sees the value.
+                    Context 'c' -ForEach $null {
+                        It 'i' { }
+                    }
+                }
+            }
+
+            $c = New-PesterConfiguration
+            $c.Run.Container = New-PesterContainer -ScriptBlock $sbEmpty, $sbNull
+            $c.Run.PassThru = $true
+            $r = Invoke-Pester -Configuration $c
+
+            $empty = $r.Containers[0].ErrorRecord.Exception.Message
+            $empty | Verify-Like "Context 'c' was given an empty array for -ForEach.*"
+            $empty -like '*BeforeDiscovery*' | Verify-False
+
+            $nulled = $r.Containers[1].ErrorRecord.Exception.Message
+            $nulled | Verify-Like "Context 'c' was given `$null for -ForEach.*"
+            $nulled | Verify-Like '*assigned in BeforeDiscovery*'
+            $nulled | Verify-Like '*AllowNullOrEmptyForEach*'
         }
 
         t "Providing empty or `$null -ForEach will generate nothing when using -AllowNullOrEmptyForEach" {
@@ -1993,7 +2031,6 @@ i -PassThru:$PassThru {
             $r.Containers[2].Result = 'Failed'
             $r.Containers[2].ErrorRecord.Exception | Verify-Type ([System.ArgumentException])
             $r.Containers[2].ErrorRecord.Exception.Message -match 'AllowNullOrEmptyForEach' | Verify-True
-            $r.Containers[2].ErrorRecord.Exception.Message -match 'FailOnNullOrEmptyForEach' | Verify-True
             $r.Containers[0].ErrorRecord.Exception.Message -match "Describe 'dEmpty'" | Verify-True
             $r.Containers[2].ErrorRecord.Exception.Message -match "Context 'cEmpty'" | Verify-True
             $r.Containers[3].Result = 'Failed'
