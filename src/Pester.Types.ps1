@@ -1,6 +1,18 @@
 ﻿# e.g. $minimumVersionRequired = "5.1.0.0" -as [version]
 $minimumVersionRequired = $ExecutionContext.SessionState.Module.PrivateData.RequiredAssemblyVersion -as [version]
 
+if ($null -eq $minimumVersionRequired) {
+    # PrivateData is only filled in when Pester is imported through its manifest. Imported by the
+    # root module instead, which is the path Get-Module reports, PrivateData is empty, and the check
+    # below then compares the loaded version against $null. That is always False, so the check never
+    # fired and the whole guard did nothing. Read the manifest that sits next to this file instead.
+    # Import-LocalizedData falls back to the base directory when the culture directory does not hold
+    # the file, which is the case here.
+    $manifestData = $null
+    & $SafeCommands['Import-LocalizedData'] -BaseDirectory $PSScriptRoot -FileName 'Pester.psd1' -BindingVariable 'manifestData' -ErrorAction Ignore
+    $minimumVersionRequired = $manifestData.PrivateData.RequiredAssemblyVersion -as [version]
+}
+
 # Check if the type exists, which means we have a conflict because the assembly is already loaded
 $configurationType = 'PesterConfiguration' -as [type]
 if ($null -ne $configurationType) {
@@ -8,7 +20,7 @@ if ($null -ne $configurationType) {
 
     # both use just normal version, without prerelease, we can compare them using the normal [Version] type
     if ($loadedVersion -lt $minimumVersionRequired) {
-        throw [System.InvalidOperationException]"An incompatible version of the Pester.dll assembly is already loaded. The loaded dll version is $loadedVersion, but at least version $minimumVersionRequired is required for this version of Pester to work correctly. This usually happens if you load two versions of Pester into the same PowerShell session, for example after Pester update. To fix this restart your powershell session and load only one version of Pester. It also happens in VSCode if you are developing Pester and load it from non standard location. To solve this in VSCode close all *.Tests.ps1 files, to prevent automatic loading of Pester from PSModulePath, and then restart your session."
+        throw [System.InvalidOperationException]"An incompatible version of the Pester.dll assembly is already loaded. The loaded dll version is $loadedVersion, but at least dll version $minimumVersionRequired is required for this version of Pester to work correctly. This usually happens if you load two versions of Pester into the same PowerShell session, for example after Pester update. To fix this restart your powershell session and load only one version of Pester. It also happens in VSCode if you are developing Pester and load it from a non-standard location. To solve this in VSCode close all *.Tests.ps1 files, to prevent automatic loading of Pester from PSModulePath, and then restart your session."
     }
 }
 
