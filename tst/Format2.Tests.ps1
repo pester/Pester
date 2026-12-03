@@ -239,9 +239,10 @@ InPesterModuleScope {
             $o | Add-Member -NotePropertyName Self -NotePropertyValue $o
 
             # Formatting completes at all (no ScriptCallDepthException) and the back-reference is
-            # cut off with a type-only marker once the max depth is reached, not expanded forever.
+            # cut off once the max depth is reached, not expanded forever. The cut-off prints the
+            # object's own one-level string form, where the nested back-reference is empty.
             $formatted = Format-Nicely2 -Value $o
-            $formatted.Contains('Self=[PSObject]') | Verify-True
+            $formatted.Contains('Self=@{Name=x; Self=}') | Verify-True
         }
 
         It "Truncates values nested past the max depth to their type" {
@@ -252,23 +253,43 @@ InPesterModuleScope {
 
             $formatted = Format-Nicely2 -Value $node
             $formatted.Contains("'bottom'") | Verify-False
-            $formatted.Contains('[PSObject]') | Verify-True
+            # The deepest value shown is the object's own one-level string form, which does not
+            # expand the next Child.
+            $formatted.Contains('Child=@{Child=}') | Verify-True
         }
 
         # Regression test for https://github.com/pester/Pester/issues/2865
         # A shallow -MaxDepth collapses arbitrary objects to their type instead of walking their
         # properties. This is what stops complex objects (e.g. CommandInfo) from fanning out into an
         # enormous, deeply nested tree that takes so long to format it looks like a hang.
-        It "With -MaxDepth 1 collapses an unregistered object to its type but still renders scalars and a level of containers" {
+        It "With -MaxDepth 1 stops expanding an unregistered object but still renders scalars and a level of containers" {
             $object = [PSCustomObject]@{ Name = 'Jakub'; Age = 28 }
-            # An unknown object needs more than one level of budget, so it collapses to its type ...
-            Format-Nicely2 -Value $object -MaxDepth 1 | Verify-Equal '[PSObject]'
-            # ... while scalars and a single level of arrays/hashtables still render, and objects
-            # nested inside them collapse to their type instead of expanding.
+            # An unknown object needs more than one level of budget, so its properties are not walked.
+            # It prints its own string form instead, which PowerShell builds one level deep (#3102).
+            Format-Nicely2 -Value $object -MaxDepth 1 | Verify-Equal '@{Name=Jakub; Age=28}'
+            # Scalars and a single level of arrays/hashtables still render, and an object nested
+            # inside them is not walked either.
             Format-Nicely2 -Value 'Jakub' -MaxDepth 1 | Verify-Equal "'Jakub'"
             Format-Nicely2 -Value @(1, 2, 3) -MaxDepth 1 | Verify-Equal '@(1, 2, 3)'
             Format-Nicely2 -Value @{ Name = 'x' } -MaxDepth 1 | Verify-Equal "@{Name='x'}"
-            Format-Nicely2 -Value @{ cmd = $object } -MaxDepth 1 | Verify-Equal '@{cmd=[PSObject]}'
+            Format-Nicely2 -Value @{ cmd = $object } -MaxDepth 1 | Verify-Equal '@{cmd=@{Name=Jakub; Age=28}}'
+        }
+
+        It "Falls back to the type when an object has no string form of its own" {
+            # A hashtable, an array and a List all inherit ToString from Object, which only prints the
+            # type name, so there is nothing to print but the type (#3102).
+            $list = [System.Collections.Generic.List[string]]@('a', 'b')
+            Format-Nicely2 -Value $list -MaxDepth 0 | Verify-Equal '[Collections.Generic.List[string]]'
+        }
+
+        It "Falls back to the type when the string form is long or spans lines" {
+            # Both would make a test name or an assertion message unreadable, and both are read line
+            # by line (#3102).
+            $long = [uri]"https://example.com/$('a' * 200)"
+            Format-Nicely2 -Value $long -MaxDepth 1 | Verify-Equal '[uri]'
+
+            $multiline = [System.InvalidOperationException]::new("first line`nsecond line")
+            Format-Nicely2 -Value $multiline -MaxDepth 1 | Verify-Equal '[InvalidOperationException]'
         }
 
         It "Renders a registered type as a compact representative summary even at a shallow -MaxDepth" {
@@ -297,6 +318,20 @@ InPesterModuleScope {
             @{ Value = 42; Expected = '42' }
             @{ Value = @(1, 2, 3); Expected = '@(1, 2, 3)' }
             @{ Value = @{ Name = 'x'; Age = 1 }; Expected = "@{Age=1; Name='x'}" }
+        ) {
+            param ($Value, $Expected)
+            Format-NicelyForTemplate -Value $Value | Verify-Equal $Expected
+        }
+
+        # The value, not its type. A type name is the same string for every value of that type, so
+        # three cases over three versions came out with one name and nothing told them apart (#3102).
+        It "Renders '<value>' as '<expected>'" -TestCases @(
+            @{ Value = [version]'1.2.3'; Expected = '1.2.3' }
+            @{ Value = [version]'2.0.0'; Expected = '2.0.0' }
+            @{ Value = [uri]'https://example.com/a'; Expected = 'https://example.com/a' }
+            @{ Value = [ipaddress]'127.0.0.1'; Expected = '127.0.0.1' }
+            @{ Value = [pscustomobject]@{ A = 1; B = 'two' }; Expected = '@{A=1; B=two}' }
+            @{ Value = @{ ver = [version]'1.0.0' }; Expected = '@{ver=1.0.0}' }
         ) {
             param ($Value, $Expected)
             Format-NicelyForTemplate -Value $Value | Verify-Equal $Expected
