@@ -118,7 +118,7 @@
         if ($PSBoundParameters.ContainsKey('ForEach')) {
             if ($null -eq $ForEach -or 0 -eq @($ForEach).Count) {
                 if ($PesterPreference.Run.FailOnNullOrEmptyForEach.Value -and -not $AllowNullOrEmptyForEach) {
-                    throw (New-PesterUserErrorRecord -Message "Context '$Name' was given `$null or an empty array for -ForEach. If this is expected, use -AllowNullOrEmptyForEach on this Context, or set the Run.FailOnNullOrEmptyForEach configuration option to `$false to allow it for the whole run.")
+                    throw (New-NullOrEmptyForEachErrorRecord -CommandUsed 'Context' -Name $Name -IsNull:($null -eq $ForEach))
                 }
                 # @() or $null is provided and allowed, do nothing
                 return

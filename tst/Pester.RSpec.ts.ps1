@@ -1875,6 +1875,43 @@ i -PassThru:$PassThru {
             $r.Containers[1].ErrorRecord.Exception | Verify-Type ([System.ArgumentException])
         }
 
+        t "The message for a `$null -ForEach says to check BeforeDiscovery, the one for an empty array does not" {
+            # $null and @() are different mistakes with different fixes. An empty array is usually a
+            # collection that really is empty, and -AllowNullOrEmptyForEach is the right answer. $null
+            # is usually a variable assigned in BeforeAll, which does not exist yet during discovery,
+            # and allowing it would keep those tests from ever running (#3096).
+            $sbEmpty = {
+                Describe 'd' {
+                    Context 'c' -ForEach @() {
+                        It 'i' { }
+                    }
+                }
+            }
+
+            $sbNull = {
+                Describe 'd' {
+                    BeforeAll { $data = 1, 2 }
+                    Context 'c' -ForEach $data {
+                        It 'i' { }
+                    }
+                }
+            }
+
+            $c = New-PesterConfiguration
+            $c.Run.Container = New-PesterContainer -ScriptBlock $sbEmpty, $sbNull
+            $c.Run.PassThru = $true
+            $r = Invoke-Pester -Configuration $c
+
+            $empty = $r.Containers[0].ErrorRecord.Exception.Message
+            $empty | Verify-Like "Context 'c' was given an empty array for -ForEach.*"
+            $empty -like '*BeforeDiscovery*' | Verify-False
+
+            $nulled = $r.Containers[1].ErrorRecord.Exception.Message
+            $nulled | Verify-Like "Context 'c' was given `$null for -ForEach.*"
+            $nulled | Verify-Like '*assigned in BeforeDiscovery*'
+            $nulled | Verify-Like '*AllowNullOrEmptyForEach*'
+        }
+
         t "Providing empty or `$null -ForEach will generate nothing when using -AllowNullOrEmptyForEach" {
             $sb = {
                 Describe 'd' {
