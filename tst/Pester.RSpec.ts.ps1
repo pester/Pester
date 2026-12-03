@@ -1890,8 +1890,10 @@ i -PassThru:$PassThru {
 
             $sbNull = {
                 Describe 'd' {
-                    BeforeAll { $data = 1, 2 }
-                    Context 'c' -ForEach $data {
+                    # The same thing a variable assigned in BeforeAll gives during discovery, in a
+                    # file that does not run with Set-StrictMode. With strict mode on, reading the
+                    # unassigned variable throws before Pester sees the value.
+                    Context 'c' -ForEach $null {
                         It 'i' { }
                     }
                 }
