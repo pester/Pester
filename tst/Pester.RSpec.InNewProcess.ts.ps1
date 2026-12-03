@@ -507,14 +507,15 @@ i -PassThru:$PassThru {
         # when the module is imported through its manifest. Imported by the root module instead,
         # which is the path Get-Module reports and the path Invoke-InNewProcess re-imports, the
         # required version was unset, the check compared the loaded version against $null, and that
-        # is always False, so the assembly version check silently did nothing.
+        # is always False, so the assembly version check silently did nothing. The manifest is read
+        # only when a check has something to report, so this calls the function that reads it.
         t 'Rejects an older assembly when Pester is imported by its root module' {
             $pesterRootModule = Get-Module Pester | Select-Object -ExpandProperty Path
             $powershell = Get-Process -Id $pid | Select-Object -ExpandProperty Path
 
             # Single quotes only, and one line. On Windows PowerShell the arguments of a native
             # command are passed with the legacy rules, which mangle embedded double quotes.
-            $command = "Import-Module '$pesterRootModule' -Force; & (Get-Module Pester) { 'required=' + `$minimumVersionRequired + ' olderIsRejected=' + ([version]'5.9.1.0' -lt `$minimumVersionRequired) }"
+            $command = "Import-Module '$pesterRootModule' -Force; & (Get-Module Pester) { `$v = Get-RequiredAssemblyVersion; 'required=' + `$v + ' olderIsRejected=' + ([version]'5.9.1.0' -lt `$v) }"
             $output = & $powershell -NoProfile -Command $command 2>&1
 
             # The comparison is the thing that silently returned False. It can only be True when the
