@@ -508,7 +508,9 @@ i -PassThru:$PassThru {
         # majors loaded into one session made a Pester 4 run print two summaries that disagree and
         # report zero tests, with a corrupted TestGroups stack written as a non-terminating error.
         t 'Import fails and names the loaded Pester 4 version' {
-            $pesterPath = Get-Module Pester | Select-Object -ExpandProperty Path
+            # The manifest, not the psm1 that Get-Module reports as Path. The version in the message
+            # comes from the manifest, and importing the psm1 directly leaves it unset.
+            $pesterPath = Join-Path (Get-Module Pester | Select-Object -ExpandProperty ModuleBase) 'Pester.psd1'
             $powershell = Get-Process -Id $pid | Select-Object -ExpandProperty Path
             $root = Join-Path ([IO.Path]::GetTempPath()) "$([Guid]::NewGuid().Guid)"
             $fakePesterManifest = Join-Path $root 'Pester.psd1'
@@ -525,7 +527,7 @@ i -PassThru:$PassThru {
                 $command = "Import-Module '$fakePesterManifest' -Force; try { Import-Module '$pesterPath' -Force; 'IMPORT-SUCCEEDED' } catch { 'IMPORT-FAILED: ' + `$_.Exception.Message }"
                 $output = & $powershell -NoProfile -Command $command 2>&1
 
-                $output -join "`n" | Verify-Like '*IMPORT-FAILED*An incompatible version of the Pester module is already loaded*4.10.0*'
+                $output -join "`n" | Verify-Like '*IMPORT-FAILED*Pester 6 cannot be loaded side by side with Pester 4 or older*Pester 4.10.0 is already loaded*'
             }
             finally {
                 Remove-Item -Path $root -Recurse -Force

@@ -23,7 +23,10 @@ $loadedPesterVersions = @(
 )
 if (0 -lt $loadedPesterVersions.Count) {
     $loadedModuleVersion = $loadedPesterVersions -join ', '
-    throw [System.InvalidOperationException]"An incompatible version of the Pester module is already loaded. The loaded module version is $loadedModuleVersion, but Pester 5 or newer is required for this version of Pester to work correctly. This usually happens when a Pester 4 run reaches a test file that uses Pester 5 syntax, such as BeforeDiscovery, and PowerShell autoloads this version from PSModulePath in the middle of the run. To fix this restart your powershell session and load only one version of Pester."
+    # The module version is not on the module object yet while this script runs, it still reads 0.0.
+    # The major of the required assembly version tracks the module major, so name it from there.
+    $thisPester = if ($null -ne $minimumVersionRequired) { "Pester $($minimumVersionRequired.Major)" } else { 'This version of Pester' }
+    throw [System.InvalidOperationException]"$thisPester cannot be loaded side by side with Pester 4 or older, and Pester $loadedModuleVersion is already loaded in this session. This usually happens without anyone importing Pester: a Pester 4 run reaches a test file that calls a Pester 5 command, such as BeforeDiscovery, and PowerShell autoloads this version from PSModulePath in the middle of the run. To fix this restart your powershell session and load only one version of Pester."
 }
 
 if ($PSVersionTable.PSVersion.Major -ge 7) {
