@@ -501,4 +501,37 @@ i -PassThru:$PassThru {
             $output | Select-String -SimpleMatch -Pattern 'REGRESSION-2113-OK' | Verify-NotNull
         }
     }
+
+    b 'Refuses to load next to Pester 4' {
+        # https://github.com/pester/Pester/issues/3103
+        # Pester 4 has no Pester.dll, so the assembly version check has nothing to look at. Both
+        # majors loaded into one session made a Pester 4 run print two summaries that disagree and
+        # report zero tests, with a corrupted TestGroups stack written as a non-terminating error.
+        t 'Import fails and names the loaded Pester 4 version' {
+            # The manifest, not the psm1 that Get-Module reports as Path. The version in the message
+            # comes from the manifest, and importing the psm1 directly leaves it unset.
+            $pesterPath = Join-Path (Get-Module Pester | Select-Object -ExpandProperty ModuleBase) 'Pester.psd1'
+            $powershell = Get-Process -Id $pid | Select-Object -ExpandProperty Path
+            $root = Join-Path ([IO.Path]::GetTempPath()) "$([Guid]::NewGuid().Guid)"
+            $fakePesterManifest = Join-Path $root 'Pester.psd1'
+
+            try {
+                $null = New-Item -Path $root -ItemType Directory -Force
+                # A stand-in for Pester 4, because the check only reads the version of the loaded
+                # module. Installing the real Pester 4 on every CI image buys nothing here.
+                Set-Content -Path (Join-Path $root 'Pester.psm1') -Value 'function Describe { }'
+                Set-Content -Path $fakePesterManifest -Value "@{ ModuleVersion = '4.10.0'; RootModule = 'Pester.psm1'; FunctionsToExport = @('Describe') }"
+
+                # Single quotes only, and one line. On Windows PowerShell the arguments of a native
+                # command are passed with the legacy rules, which mangle embedded double quotes.
+                $command = "Import-Module '$fakePesterManifest' -Force; try { Import-Module '$pesterPath' -Force; 'IMPORT-SUCCEEDED' } catch { 'IMPORT-FAILED: ' + `$_.Exception.Message }"
+                $output = & $powershell -NoProfile -Command $command 2>&1
+
+                $output -join "`n" | Verify-Like '*IMPORT-FAILED*Pester 6 cannot be loaded side by side with Pester 4 or older*Pester 4.10.0 is already loaded*'
+            }
+            finally {
+                Remove-Item -Path $root -Recurse -Force
+            }
+        }
+    }
 }
