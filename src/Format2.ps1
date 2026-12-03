@@ -3,6 +3,12 @@
 # configuration. MaxDepth counts *down* as we recurse; formatting stops once it reaches 0.
 $maximumFormatDepth = 10
 
+# How long the value's own string form may be before it is dropped in favour of the type name. The
+# string form goes into a test name or an assertion message, both of which are read line by line, so
+# a value that overrides ToString with something long is worse than its type. The types this is for
+# return far less: 5 characters for a Version, 21 for a Uri, 33 for a Process. (#3102)
+$script:maximumToStringLength = 100
+
 # Types that are too big, slow, or self-referential to expand in full, matched by base type so a single
 # entry covers every subtype. For these Get-DisplayProperty2 returns a short list of representative
 # properties, so Format-Nicely2 renders a compact summary (e.g. 'FunctionInfo{Name=Invoke-Pester}')
@@ -171,7 +177,7 @@ function Format-Nicely2 ($Value, [switch]$Pretty, [int]$MaxDepth = $maximumForma
     # always fully formatted; only the container/object branches below recurse, so the guard sits in
     # front of them.
     if ($MaxDepth -le 0) {
-        return Get-ShortType2 -Value $Value
+        return Format-CollapsedValue2 -Value $Value
     }
 
     if (Is-Collection -Value $Value) {
@@ -211,7 +217,7 @@ function Format-Nicely2 ($Value, [switch]$Pretty, [int]$MaxDepth = $maximumForma
     # shallow callers such as test-name templates render an unknown complex object as little text like
     # '[SomeType]' instead of walking a giant, slow property tree.
     if ($MaxDepth -le 1) {
-        return Get-ShortType2 -Value $Value
+        return Format-CollapsedValue2 -Value $Value
     }
 
     Format-Object2 -Value $Value -Pretty:$Pretty -MaxDepth $MaxDepth
@@ -252,7 +258,10 @@ function Get-DisplayProperty2 ([Type]$Type) {
         'System.Diagnostics.Process'  = 'Id', 'Name'
         # DirectoryInfo and FileInfo have circular references (Root, Directory) that cause infinite recursion
         'System.IO.DirectoryInfo'     = 'Name', 'FullName'
-        'System.IO.FileInfo'          = 'Name', 'FullName', 'Length'
+        # No Length. It is what the file holds right now, so a test name built from a FileInfo
+        # changed whenever the file did, and a name that is not stable across runs cannot be matched
+        # to the same test's earlier results (#3102).
+        'System.IO.FileInfo'          = 'Name', 'FullName'
     }
 
     $exact = $propertyMap[$Type.FullName]
@@ -268,6 +277,59 @@ function Get-DisplayProperty2 ([Type]$Type) {
             return $entry.Property
         }
     }
+}
+
+function Format-CollapsedValue2 ($Value) {
+    # The recursion budget is used up, so this value cannot be expanded property by property. Print
+    # what the value says about itself rather than its bare type name: [version]'1.2.3' reads as
+    # '1.2.3', which is what the author of a test name wrote and what Pester 5 printed, while
+    # '[version]' is the same string for every version and makes three data-driven tests share one
+    # name (#3102).
+    $ownText = Get-ShortToString2 -Value $Value
+    if ($null -ne $ownText) {
+        return $ownText
+    }
+
+    Get-ShortType2 -Value $Value
+}
+
+function Get-ShortToString2 ($Value) {
+    # The value's own string form, when there is one worth printing: short, on one line, and not just
+    # the type name again. $null when there is not, and the caller prints the type instead.
+    $type = $Value.GetType()
+
+    # A ToString that comes from Object or ValueType only prints the type name, which the caller
+    # already prints in a nicer form. This is also what keeps a hashtable, an array or a List out:
+    # none of them has a string form of its own.
+    $toString = $type.GetMethod('ToString', [Type]::EmptyTypes)
+    if ($null -eq $toString -or [object] -eq $toString.DeclaringType -or [System.ValueType] -eq $toString.DeclaringType) {
+        return $null
+    }
+
+    # PowerShell's own conversion, not the ToString method found above. PSCustomObject declares
+    # ToString and returns an empty string from it, while the conversion gives '@{A=1; B=two}'. For
+    # every other type here the two are the same.
+    $text = $null
+    try {
+        $text = "$Value"
+    }
+    catch {
+        return $null
+    }
+
+    if ([string]::IsNullOrWhiteSpace($text) -or $script:maximumToStringLength -lt $text.Length) {
+        return $null
+    }
+
+    if (0 -le $text.IndexOf("`n") -or 0 -le $text.IndexOf("`r")) {
+        return $null
+    }
+
+    if ($text -eq $type.FullName -or $text -eq $type.Name) {
+        return $null
+    }
+
+    $text
 }
 
 function Get-ShortType2 ($Value) {
