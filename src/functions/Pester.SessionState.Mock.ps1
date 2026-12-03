@@ -702,6 +702,32 @@ function Get-MockDataForCurrentScope {
     $location.PluginData.Mock
 }
 
+function Assert-MockAssertionIsInRunPhase {
+    <#
+    .SYNOPSIS
+    Fails a mock assertion that is reached during discovery.
+
+    .DESCRIPTION
+    A mock assertion in a Describe or Context body runs during discovery, before any mock is set up
+    and before any command is called, so it cannot mean anything there. Pester 4 ran the body in
+    order, after the tests in that block, so a file moved from Pester 4 has the assertion at block
+    level by construction. Without this check Should -InvokeVerifiable passes silently, because the
+    list of verifiable mocks is empty at that point, and Should -Invoke fails on the command name,
+    which sends the reader looking for a typo. (#3100)
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string] $AssertionName
+    )
+
+    if (-not (Is-Discovery)) {
+        return
+    }
+
+    throw (New-PesterUserErrorRecord -Message "$AssertionName was called during discovery, where no mock is set up and nothing has been called yet. A call placed directly in a Describe or Context body runs during discovery. Pester 4 ran it after the tests in that block, so move it into an AfterAll or AfterEach block, or into the It that calls the mock.")
+}
+
 function Should-InvokeVerifiable ([switch] $Negate, [string] $Because) {
     <#
     .SYNOPSIS
@@ -733,6 +759,8 @@ function Should-InvokeVerifiable ([switch] $Negate, [string] $Because) {
 
     This will not throw an exception because the mock was invoked.
     #>
+    Assert-MockAssertionIsInRunPhase -AssertionName 'Should -InvokeVerifiable'
+
     $behaviors = @(Get-VerifiableBehaviors)
     Should-InvokeVerifiableInternal @PSBoundParameters -Behaviors $behaviors
 }
@@ -909,6 +937,8 @@ function Should-InvokeAssertion {
     else {
         'Should -Invoke'
     }
+
+    Assert-MockAssertionIsInRunPhase -AssertionName $assertionName
 
     if ($null -ne $ActualValue) {
         throw "$assertionName does not take pipeline input or ActualValue."

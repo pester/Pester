@@ -1387,4 +1387,128 @@ i -PassThru:$PassThru {
             $t.Result | Verify-Equal "Passed"
         }
     }
+    b "mock assertion reached during discovery (#3100)" {
+        # A mock assertion in a Describe or Context body runs during discovery, where no mock is set
+        # up and nothing has been called. Pester 4 ran the body after the tests in that block, so a
+        # file moved from Pester 4 has the assertion there by construction.
+        t "Should -InvokeVerifiable fails instead of passing silently" {
+            $sb = {
+                Describe 'd' {
+                    Context 'c' {
+                        It 'sets up a verifiable mock and never calls it' {
+                            function Get-Unused { 'real' }
+                            Mock Get-Unused { 'mocked' } -Verifiable
+                            1 | Should -Be 1
+                        }
+                        Should -InvokeVerifiable
+                    }
+                }
+            }
+
+            $r = Invoke-Pester -Configuration ([PesterConfiguration]@{
+                    Run = @{ ScriptBlock = $sb; PassThru = $true }
+                })
+
+            $r.Containers[0].Result | Verify-Equal 'Failed'
+            $r.Containers[0].ErrorRecord[0].Exception.Message | Verify-Like 'Should -InvokeVerifiable was called during discovery*'
+            $r.Containers[0].ErrorRecord[0].FullyQualifiedErrorId | Verify-Equal 'PesterUserError'
+        }
+
+        t "Should -Invoke names the placement and not the command" {
+            $sb = {
+                Describe 'd' {
+                    Context 'c' {
+                        It 'mocks and never calls' {
+                            function Get-C { 'real' }
+                            Mock Get-C { 'mocked' }
+                            1 | Should -Be 1
+                        }
+                        Should -Invoke Get-C -Times 1 -Exactly
+                    }
+                }
+            }
+
+            $r = Invoke-Pester -Configuration ([PesterConfiguration]@{
+                    Run = @{ ScriptBlock = $sb; PassThru = $true }
+                })
+
+            $r.Containers[0].Result | Verify-Equal 'Failed'
+            $message = $r.Containers[0].ErrorRecord[0].Exception.Message
+            $message | Verify-Like 'Should -Invoke was called during discovery*'
+            # Used to be "Could not find Command Get-C", which sends the reader looking for a typo.
+            $message -like '*Could not find Command*' | Verify-False
+        }
+
+        t "Should-Invoke and Should -Not -Invoke are named as they were written" {
+            $sb = {
+                Describe 'd' {
+                    Context 'v6' {
+                        It 'mocks' { function Get-D { 'real' }; Mock Get-D { 'mocked' }; 1 | Should -Be 1 }
+                        Should-Invoke Get-D -Times 1
+                    }
+                }
+            }
+
+            $r = Invoke-Pester -Configuration ([PesterConfiguration]@{
+                    Run = @{ ScriptBlock = $sb; PassThru = $true }
+                })
+            $r.Containers[0].ErrorRecord[0].Exception.Message | Verify-Like 'Should-Invoke was called during discovery*'
+
+            $sb = {
+                Describe 'd' {
+                    Context 'negated' {
+                        It 'mocks' { function Get-E { 'real' }; Mock Get-E { 'mocked' }; 1 | Should -Be 1 }
+                        Should -Not -Invoke Get-E
+                    }
+                }
+            }
+
+            $r = Invoke-Pester -Configuration ([PesterConfiguration]@{
+                    Run = @{ ScriptBlock = $sb; PassThru = $true }
+                })
+            $r.Containers[0].ErrorRecord[0].Exception.Message | Verify-Like 'Should -Not -Invoke was called during discovery*'
+        }
+
+        t "the placements that do work are unaffected" {
+            $sb = {
+                Describe 'd' {
+                    Context 'in AfterAll' {
+                        BeforeAll { function Get-F { 'real' } }
+                        It 'calls the mock' {
+                            Mock Get-F { 'mocked' } -Verifiable
+                            Get-F | Should -Be 'mocked'
+                        }
+                        AfterAll { Should -InvokeVerifiable }
+                    }
+
+                    Context 'in AfterEach' {
+                        BeforeAll { function Get-G { 'real' } }
+                        It 'calls the mock' {
+                            Mock Get-G { 'mocked' } -Verifiable
+                            Get-G | Should -Be 'mocked'
+                        }
+                        AfterEach { Should -InvokeVerifiable }
+                    }
+
+                    Context 'in the It' {
+                        It 'asserts where the mock lives' {
+                            function Get-H { 'real' }
+                            Mock Get-H { 'mocked' } -Verifiable
+                            Get-H | Should -Be 'mocked'
+                            Should -InvokeVerifiable
+                            Should -Invoke Get-H -Times 1 -Exactly
+                            Should-Invoke Get-H -Times 1
+                        }
+                    }
+                }
+            }
+
+            $r = Invoke-Pester -Configuration ([PesterConfiguration]@{
+                    Run = @{ ScriptBlock = $sb; PassThru = $true }
+                })
+
+            $r.Containers[0].Result | Verify-Equal 'Passed'
+            $r.PassedCount | Verify-Equal 3
+        }
+    }
 }
