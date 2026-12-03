@@ -410,12 +410,16 @@ function Invoke-Block ($previousBlock) {
                         -ScriptBlock $sb `
                         -OuterSetup @(
                         $(if (-not (Is-Discovery) -and (-not $Block.Skip)) {
-                                @($previousBlock.EachBlockSetup) + @($block.OneTimeTestSetup)
+                                @($previousBlock.EachBlockSetup)
                             })
+                        # The name is expanded before BeforeAll runs. Expanding it only afterwards meant
+                        # a failing BeforeAll left every iteration of a data-driven block printed as the
+                        # template, so three failures all read 'Test <_>' with nothing to tell them apart
+                        # (#2571). It is expanded again after BeforeAll, see below.
                         $(if (-not $Block.IsRoot) {
                                 # expand block name by evaluating the <> templates, only match templates that have at least 1 character and are not escaped by `<abc`>
                                 # the $private:____PesterExpanded* locals below neither leak into nor inherit from the user scope
-                                $sb = {
+                                $expandNameSb = {
 
                                     $____Pester.CurrentBlock.ExpandedName = if ($____Pester.CurrentBlock.Name -like "*<*") {
                                         $private:____PesterExpandedName = [System.Text.StringBuilder]::new($____Pester.CurrentBlock.Name.Length)
@@ -478,9 +482,18 @@ function Invoke-Block ($previousBlock) {
                                 }
 
                                 $SessionStateInternal = $script:ScriptBlockSessionStateInternalProperty.GetValue($State.CurrentBlock.ScriptBlock, $null)
-                                $script:ScriptBlockSessionStateInternalProperty.SetValue($sb, $SessionStateInternal)
+                                $script:ScriptBlockSessionStateInternalProperty.SetValue($expandNameSb, $SessionStateInternal)
 
-                                $sb
+                                $expandNameSb
+                            })
+                        $(if (-not (Is-Discovery) -and (-not $Block.Skip)) {
+                                @($block.OneTimeTestSetup)
+                                # Expanded again after BeforeAll, because a name may use a variable that
+                                # BeforeAll assigns and the single late expansion resolved those. The
+                                # early pass above is only there for the case where BeforeAll throws, so
+                                # this one decides the final name, exactly as it did before. The element
+                                # above assigns $expandNameSb, and this array evaluates it first.
+                                if (-not $Block.IsRoot) { $expandNameSb }
                             })
                     ) `
                         -OuterTeardown $( if (-not (Is-Discovery) -and (-not $Block.Skip)) {

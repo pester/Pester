@@ -2401,7 +2401,7 @@ i -PassThru:$PassThru {
             $tests[1].ExpandedName | Verify-Equal 'i $null'
         }
 
-        t "ExpandedPath is expanded for parent blocks when block setup fails" {
+        t "A block whose own setup fails still carries its expanded name (#2571)" {
             $sb = {
                 Describe 'd <_>' {
                     Describe 'd2 <_>' {
@@ -2414,9 +2414,27 @@ i -PassThru:$PassThru {
             $container = New-PesterContainer -ScriptBlock $sb
             $r = Invoke-Pester -Container $container -PassThru
             $r.Containers[0].Blocks[0].Blocks[0].Result | Verify-Equal 'Failed'
-            $r.Containers[0].Blocks[0].Blocks[0].ExpandedName | Verify-Equal 'd2 <_>'
-            # ExpandedPath is updated as far as possible (parent block) before failure in block
-            $r.Containers[0].Blocks[0].Blocks[0].ExpandedPath | Verify-Equal 'd 1.d2 <_>'
+            # The name is expanded before BeforeAll runs, so the failing block is named as the run
+            # generated it. Both of these used to keep the template, and every iteration of a
+            # data-driven block was then reported under the same name (#2571).
+            $r.Containers[0].Blocks[0].Blocks[0].ExpandedName | Verify-Equal 'd2 1'
+            $r.Containers[0].Blocks[0].Blocks[0].ExpandedPath | Verify-Equal 'd 1.d2 1'
+        }
+
+        t "A name that uses a variable assigned in BeforeAll still resolves (#2571)" {
+            # The expansion runs a second time after BeforeAll, so this keeps working. The early pass
+            # cannot resolve $x, and on its own it would have left the name as 'uses <x>'.
+            $sb = {
+                Describe 'uses <x>' {
+                    BeforeAll { $x = 'from BeforeAll' }
+                    It 'i' { 1 | Should -Be 1 }
+                }
+            }
+
+            $container = New-PesterContainer -ScriptBlock $sb
+            $r = Invoke-Pester -Container $container -PassThru
+            $r.Containers[0].Blocks[0].ExpandedName | Verify-Equal 'uses from BeforeAll'
+            $r.Containers[0].Blocks[0].Tests[0].Result | Verify-Equal 'Passed'
         }
 
         t "ExpandedPath is expanded for parent blocks when test is skipped or fails in BeforeEach" {

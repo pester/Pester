@@ -341,6 +341,36 @@ i -PassThru:$PassThru {
             @($describe1).Count | Verify-Equal 1
             @($describe2).Count | Verify-Equal 1
         }
+
+        t 'A failing BeforeAll is reported under the expanded block name (#2571)' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Detailed'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+                $PesterPreference.Output.CIFormat = 'None'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    Describe 'Test <_>' -ForEach @('a', 'b') {
+                        BeforeAll { throw 'something' }
+                        It 'is a or b' { $_ | Should -Match '[ab]' }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            # only print the relevant part of output
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            # The error line and the summary at the end both name the iteration that failed. Both used
+            # to print 'Test <_>', which is one name for two failures (#2571).
+            @($output | Select-String -Pattern '\[-\] Describe Test a failed').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[-\] Describe Test b failed').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '^  - Test a$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '^  - Test b$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern 'Test <_>').Count | Verify-Equal 0
+        }
     }
 
     b 'Output for container names' {
