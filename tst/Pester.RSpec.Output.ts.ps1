@@ -372,6 +372,123 @@ i -PassThru:$PassThru {
         }
     }
 
+    b 'Tests that did not run because a setup failed (#2646)' {
+        t 'A container whose BeforeAll fails lists them in Detailed output' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Detailed'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+                $PesterPreference.Output.CIFormat = 'None'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    BeforeAll { throw 'bad error' }
+                    Describe 'd1' {
+                        It 'i1' { }
+                        It 'i2' { }
+                    }
+                    Describe 'd2' {
+                        It 'i3' { }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            # only print the relevant part of output
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            # The run reports three failed tests and used to name none of them.
+            @($output | Select-String -Pattern '\[-\] d1\.i1$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[-\] d1\.i2$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[-\] d2\.i3$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern 'Tests Passed: 0, Failed: 3,').Count | Verify-Equal 1
+        }
+
+        t 'Normal output does not list them' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Normal'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+                $PesterPreference.Output.CIFormat = 'None'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    BeforeAll { throw 'bad error' }
+                    Describe 'd1' {
+                        It 'i1' { }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            @($output | Select-String -Pattern '\[-\] d1\.i1$').Count | Verify-Equal 0
+        }
+
+        t 'A block whose BeforeAll fails lists its own tests and the ones in blocks under it' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Detailed'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+                $PesterPreference.Output.CIFormat = 'None'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    Describe 'outer' {
+                        It 'runs first' { }
+                        Describe 'broken' {
+                            BeforeAll { throw 'no' }
+                            It 'i1' { }
+                            Context 'nested' {
+                                It 'i2' { }
+                            }
+                        }
+                        It 'runs last' { }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            @($output | Select-String -Pattern '\[-\] outer\.broken\.i1$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[-\] outer\.broken\.nested\.i2$').Count | Verify-Equal 1
+            # The tests around the failing block ran and are reported as themselves.
+            @($output | Select-String -Pattern '\[\+\] runs first').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[\+\] runs last').Count | Verify-Equal 1
+        }
+
+        t 'A test skipped by Run.SkipRemainingOnFailure is not listed' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Detailed'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+                $PesterPreference.Output.CIFormat = 'None'
+                $PesterPreference.Run.SkipRemainingOnFailure = 'Block'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    Describe 'd1' {
+                        It 'fails' { throw 'boom' }
+                        It 'never runs' { }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            # It is skipped, not failed, and it already has a line of its own.
+            @($output | Select-String -Pattern '\[!\] never runs').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[-\] d1\.never runs$').Count | Verify-Equal 0
+        }
+    }
+
     b 'Write-PesterHostMessage' {
         t 'Ansi output includes colors when set and always reset' {
             $sb = {
