@@ -3683,6 +3683,20 @@ Describe 'Calling a mocked command from inside its own MockWith body' {
         Get-Scoped -Scope 2 | Should -Be 'mocked:scope=2'
     }
 
+    It 'leaves every other mock in place inside the body' {
+        # Only the hook whose body is running is suppressed, because the depth lives on the hook and
+        # there is one hook per command. A different mocked command called from the body is still
+        # mocked, and its call still counts.
+        Mock Invoke-RestMethod { 'mocked-rest' }
+        Mock Get-Command { 'rest=' + (Invoke-RestMethod -Uri 'https://example.invalid') + ' self=' + (Get-Command -Name 'Get-Item').Name }
+
+        Get-Command -Name 'Get-Date' | Should -Be 'rest=mocked-rest self=Get-Item'
+
+        Should -Invoke Invoke-RestMethod -Exactly 1 -Scope It
+        # One call, from the test. The body's own call to Get-Command went to the real command.
+        Should -Invoke Get-Command -Exactly 1 -Scope It
+    }
+
     It 'only routes the command the body is implementing' {
         Mock Get-Thing { 'mocked:' + (Get-Thing) }
         Mock Get-ThingTwice { 'twice:' + (Get-Thing) }
