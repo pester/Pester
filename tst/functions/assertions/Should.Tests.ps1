@@ -160,6 +160,18 @@ InPesterModuleScope {
             { 1 | Should Be 1 } | Should -Throw -ExpectedMessage '*https://pester.dev/docs/migrations/v4-to-v5*'
         }
 
+        It 'stays out of the way of a call broken across lines with backticks (#2138)' {
+            # The line continuation is what made this check trouble the first time. The old regex
+            # took any token after Should that was not a dash or an at sign, and a backtick is such a
+            # token, so a call formatted over several lines threw. The operator has to start with a
+            # letter now. This is the exact shape from #2138, which is why the check was removed in
+            # #2445, so it stays here as a test.
+            Should `
+                -ActualValue 1 `
+                -Be `
+                -ExpectedValue 1
+        }
+
         It 'leaves the supported syntax alone' {
             # The check looks at the text after Should, so every supported way of writing the call has
             # to stay out of its way: a dashed operator, splatting, and -ActualValue.
