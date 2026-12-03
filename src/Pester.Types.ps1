@@ -12,6 +12,16 @@ if ($null -ne $configurationType) {
     }
 }
 
+# Pester 4 has no Pester.dll, so the assembly check above has nothing to look at and nothing to
+# refuse. Look at the loaded modules as well, because a Pester 4 run that reaches a file using
+# Pester 5 syntax, such as BeforeDiscovery, autoloads this version from PSModulePath in the middle
+# of the run, and the run then reports zero tests and a corrupted TestGroups stack. See #3103.
+$loadedPesterModules = @(& $SafeCommands['Get-Module'] -Name 'Pester' | & $SafeCommands['Where-Object'] { $_.Version.Major -lt 5 })
+if (0 -lt $loadedPesterModules.Count) {
+    $loadedModuleVersion = $loadedPesterModules.Version -join ', '
+    throw [System.InvalidOperationException]"An incompatible version of the Pester module is already loaded. The loaded module version is $loadedModuleVersion, but Pester 5 or newer is required for this version of Pester to work correctly. This usually happens when a Pester 4 run reaches a test file that uses Pester 5 syntax, such as BeforeDiscovery, and PowerShell autoloads this version from PSModulePath in the middle of the run. To fix this restart your powershell session and load only one version of Pester."
+}
+
 if ($PSVersionTable.PSVersion.Major -ge 7) {
     $path = "$PSScriptRoot/bin/net8.0/Pester.dll"
     # PESTER_BUILD
