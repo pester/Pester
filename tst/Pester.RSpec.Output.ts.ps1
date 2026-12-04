@@ -487,6 +487,35 @@ i -PassThru:$PassThru {
             @($output | Select-String -Pattern '\[!\] never runs').Count | Verify-Equal 1
             @($output | Select-String -Pattern '\[-\] d1\.never runs$').Count | Verify-Equal 0
         }
+
+        t 'The list names the block the run generated, not the template' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Detailed'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+                $PesterPreference.Output.CIFormat = 'None'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    Describe 'Test <_>' -ForEach @('a') {
+                        Context 'inner' {
+                            BeforeAll { throw 'bad' }
+                            It 'i1' { }
+                        }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            # The path is built from the block, which carries the expanded name. A test's own
+            # ExpandedPath is the one discovery gave it, and that still holds the template, so this
+            # line read 'Test <_>.inner.i1' (#2571).
+            @($output | Select-String -Pattern '\[-\] Test a\.inner\.i1$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[-\] Test <_>\.inner\.i1$').Count | Verify-Equal 0
+        }
     }
 
     b 'Write-PesterHostMessage' {
