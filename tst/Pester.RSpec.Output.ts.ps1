@@ -184,6 +184,37 @@ i -PassThru:$PassThru {
             $i3Start = $output | Select-String -Pattern '\[\|\] i3\.\.\.$'
             @($i3Start).Count | Verify-Equal 1
         }
+
+        t 'Start markers show the expanded name of a data-driven test (#2635)' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Detailed'
+                $PesterPreference.Debug.ShowStartMarkers = $true
+                $PesterPreference.Output.CIFormat = 'None'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    Describe 'd1' {
+                        It 'Iteration <_>' -ForEach (@(1..3)) {
+                            1 | Should -Be 1
+                        }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            # only print the relevant part of output
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            # One marker per iteration, each with the value in it. All three used to read
+            # '[|] Iteration <_>...' (#2635).
+            @($output | Select-String -Pattern '\[\|\] Iteration 1\.\.\.$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[\|\] Iteration 2\.\.\.$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[\|\] Iteration 3\.\.\.$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern 'Iteration <_>').Count | Verify-Equal 0
+        }
     }
 
     b 'Output for container test count in Normal mode' {
