@@ -122,7 +122,10 @@ The steps, in order, so they are not reconstructed from the git history each tim
    `trigger: none`, so it is started by hand in Azure DevOps. `publish/release.ps1` reads the
    version from `src/Pester.psd1`, not from the tag, and pushes to the PowerShell Gallery, NuGet
    and Chocolatey. Publishing the GitHub release only creates the tag.
-5. **After a stable release**, empty `docs/NEXT-RELEASE.md` for the next line. `docs/CHANGELOG.md`
-   is frozen at 5.x and says that newer releases are tracked only in GitHub releases, so there is
-   no changelog step. Generated documentation, such as the command reference and the configuration
-   tables, is regenerated in its own pull request after the release, never bundled with the notes.
+5. **The notes become the release body, and the file is cleared when the next version is
+   branded.** `docs/NEXT-RELEASE.md` stays as it is after the release, and the branding pull
+   request for the next version is what clears it and starts the next line's notes.
+   `docs/CHANGELOG.md` is frozen at 5.x and says that newer releases are tracked only in GitHub
+   releases, so there is no changelog step. Generated documentation, such as the command reference
+   and the configuration tables, is regenerated in its own pull request after the release, never
+   bundled with the notes.
