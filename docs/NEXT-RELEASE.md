@@ -34,8 +34,11 @@ instead of stopping at the first. Several assertions used to finish without asse
 when the input was not a shape they handle, and they fail now, so a test of yours that was not
 testing anything will start failing. `Mock` takes `-Aggregate`, which makes a mock of a command that
 aggregates the pipeline return once instead of once per piped item. A `Should -Invoke` failure
-points at the line that made the call instead of the line the `Mock` was defined on. And the
-experimental parallel runner stopped failing to import modules.
+points at the line that made the call instead of the line the `Mock` was defined on. Pester 6
+refuses to load next to Pester 4, instead of loading into the middle of a Pester 4 run and leaving
+it reporting zero tests. A mock assertion written directly in a `Describe` or `Context` body fails
+discovery, instead of passing without asserting anything. And the experimental parallel runner
+stopped failing to import modules.
 
 - [What's new?](#6.3.0-whats-new)
   - [Say why a test is skipped](#6.3.0-say-why-a-test-is-skipped)
@@ -348,6 +351,64 @@ testing what it looks like it was testing.
   `ParseException` showing Pester's own generated expression and the test did not run at all. Both
   print the template as written now, and the test runs.
 
+- **Pester 6 refuses to load when Pester 4 or older is already loaded.** It used to load next to
+  it, and the run that followed printed two summaries that disagreed, wrote `TestGroups stack
+  corrupted` as a non-terminating error, and left Pester 4's result object reporting zero tests. A
+  pipeline that decides from `$r.FailedCount -eq 0` calls that green. Nobody imports both on
+  purpose: a Pester 4 run reaches a file that calls a Pester 5 command, such as `BeforeDiscovery`,
+  and PowerShell autoloads this version from `PSModulePath` in the middle of the run. The import
+  throws now, and the message names that cause.
+
+- **A mock assertion in a `Describe` or `Context` body fails discovery.** `Should -InvokeVerifiable`
+  placed directly in a block body runs during discovery, where no mock is set up and nothing has
+  been called, so the list of verifiable mocks was empty, "all verifiable mocks were called" was
+  true, and the run was green with the assertion never asserting anything. Pester 4 ran that body
+  after the tests in the block, so a file moved from Pester 4 has the assertion there by
+  construction. Move it into an `AfterAll`, an `AfterEach`, or the `It` that calls the mock.
+  `Should -Invoke` in the same position already failed, but on the command name, which pointed at
+  the wrong thing.
+
+- **Inside a mock body, the command being mocked means the real command.** It used to call the mock
+  again, and recursed until PowerShell's call depth limit, which took about twelve seconds and ended
+  in `ScriptCallDepthException`. Calling the real command from inside the mock body is how you
+  replace the mock fall-through that Pester 6 removed, and that recipe works as written now, with or
+  without `-ModuleName`:
+
+  ```powershell
+  Mock Get-Command { & (Get-Command Get-Command -CommandType Cmdlet) @PesterBoundParameters }
+  ```
+
+  Every other mock still applies inside the body and still counts. The body's call to the command
+  it mocks is not counted as a call on that mock.
+
+- **`Should-Throw -AllowNonTerminatingError` no longer returns the errors it ignores.** The redirect
+  sat on an assignment, where errors escape it, so the ignored errors landed in the assertion's own
+  output and came back next to the error record it reports:
+
+  ```powershell
+  $err = { Write-Error 'ignored'; throw 'real' } | Should-Throw -AllowNonTerminatingError
+  $err.Exception.Message   # was @('ignored', 'real'), now 'real'
+  ```
+
+  The help for the switch said the assertion passes if a non-terminating error is thrown, which is
+  the opposite of what the switch does. It runs the script block with
+  `$ErrorActionPreference = 'Continue'`, so non-terminating errors are ignored and only a
+  terminating error satisfies the assertion. The help says that now, and says which preference the
+  script block runs with.
+
+- **A `<token>` in a test name renders the value, not the type.** The name is written by the same
+  formatter that writes assertion messages, and for a value it does not walk it prints the type,
+  which is the same string for every value of that type. Three versions came out with one name
+  three times. A type that has a short string form of its own is asked for that form first:
+
+  | value | 6.2.0 | 6.3.0 |
+  | --- | --- | --- |
+  | `[version]'1.2.3'` | `[version]` | `1.2.3` |
+  | `[uri]'https://example.com/a'` | `[uri]` | `https://example.com/a` |
+  | `[pscustomobject]@{A=1;B='two'}` | `[PSObject]` | `@{A=1; B=two}` |
+
+  Test names change with it, so a report compared against 6.2.0 shows those tests as renamed.
+
 ## <a id="6.3.0-other-improvements-and-fixes"></a>Other improvements and fixes
 
 - `Invoke-Pester` no longer overwrites the caller's `$p` and `$d`. `Invoke-InNewScriptScope`
@@ -388,6 +449,36 @@ testing what it looks like it was testing.
 - A nested `Invoke-Pester` inside a parallel worker writes to its own caller instead of to the
   worker's output tape.
 - `about_PesterConfiguration` says how `Run.RepoRoot` affects the paths in the reports.
+- `New-MockObject -Properties` keeps its properties when the mock is read through
+  `Select-Object -ExpandProperty`. The properties were added with `PSObject.Properties.Add()`, and
+  passing a value to a .NET method unwraps its `PSObject`, so `Select-Object` wrapped the bare value
+  again and the new wrapper did not see them. A nested mock read through two `-ExpandProperty` steps
+  returned `$null`.
+- `Should` written without dashes says what is wrong. Pester 3 and 4 wrote the operator as
+  `Should Be`, and a suite pinned to Pester 4 that goes straight to 6 got
+  `ParameterBindingException: Parameter set cannot be resolved` with nothing about the syntax.
+  Pester 5 had this message and it was removed on the assumption that a Pester 6 user arrives from
+  Pester 5 and has seen it once already. The message is back, it names the operator you wrote, and
+  it links the migration guide.
+- `-ForEach` says whether it got `$null` or an empty array. The two are different mistakes with
+  different fixes. `$null` is usually a variable assigned in `BeforeAll`, which does not exist yet
+  while `-ForEach` is evaluated, because that happens during discovery, so the fix is
+  `BeforeDiscovery`. The old message suggested `-AllowNullOrEmptyForEach`, which keeps those tests
+  from ever running.
+- The assembly version check runs when Pester is imported by its root module. It read
+  `RequiredAssemblyVersion` from the manifest `PrivateData`, which PowerShell fills in only for an
+  import through the manifest, so `PrivateData` was empty, the minimum was `$null`, and
+  `[version]"5.9.1.0" -lt $null` is `$false`. The guard silently did nothing, which is the VSCode
+  case its own message describes.
+- A data-driven block whose own setup fails is reported under the name the run used. The name was
+  expanded after `BeforeAll`, so three failing iterations of the same block all read `Test <_>` with
+  nothing to tell them apart.
+- The tests a failed setup never ran are printed, at `Detailed` and `Diagnostic`. A setup that
+  throws fails every test under it, those tests never run, so nothing printed them, while the
+  result object and the reports had them as failed all along.
+- `Debug.ShowStartMarkers` prints the expanded name of a data-driven test. The marker is written
+  before the setup that expands the name, so it printed `[|] Iteration <_>...` for every
+  iteration.
 
 **Full Changelog**: https://github.com/pester/Pester/compare/6.2.0...6.3.0
 
@@ -396,15 +487,19 @@ testing what it looks like it was testing.
 Thank you to everyone who filed issues and sent fixes.
 
 @GioAbq for the `$p` and `$d` fix, @TohruSu for the relative `Run.RepoRoot` fix, @fflaten for
-migrating the test suite to the v6 assertions, @dleontev for the `Run.RepoRoot` documentation, and
-@corbob, whose work on the skip reason this release finally finished.
+migrating the test suite to the v6 assertions, @dirtyvanity for the `New-MockObject` fix, @dleontev
+for the `Run.RepoRoot` documentation, and @corbob, whose work on the skip reason this release
+finally finished.
 
 @AlonGvili for asking for the skip reason in the first place, @fsackur for the mock that could not
 aggregate the pipeline, @rcarpenter79 for the invalid NUnit report, @SESEric for the shadowed
 verifiable mock, @kborowinski for the duplicated parallel warnings, @ReneRebsdorf and
 @jazzdelightsme for the parallel import failure, @iRon7 for the templates, @LethiferousMoose for
-`Should-BeCollection` ignoring item order, @briantist for the JUnit `classname`, and @frottke for
-the `Should-Throw` culture bug.
+`Should-BeCollection` ignoring item order, @briantist for the JUnit `classname`, @frottke for the
+`Should-Throw` culture bug, @chrisdent-de for the mock object losing its properties,
+@indented-automation for the `-AllowNonTerminatingError` help saying the opposite of what the switch
+does, @davidmatson for the start markers and for the tests nobody printed, and @crlgb for the
+data-driven block name.
 
 ## <a id="6.3.0-questions"></a>Questions?
 
