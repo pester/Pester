@@ -270,7 +270,9 @@ for verbose output got none. The worker runspaces take the caller's preferences 
 
 Most of these come from the assertion audit above. Each one is a case where something passed, or
 reported a value, without being able to judge the input, so a test that relied on it was not
-testing what it looks like it was testing.
+testing what it looks like it was testing. The entries at the end of the list are not from the
+audit, and two of them can turn a suite red that was green: the refusal to load next to Pester 4,
+and a mock assertion written directly in a `Describe` or `Context` body.
 
 - **`Should-BeCollection` compares the items in order.** It passed when both collections held the
   same items in a different order:
