@@ -641,6 +641,11 @@ function Get-WriteScreenPlugin ($Verbosity) {
                 Write-PesterHostMessage -ForegroundColor $ReportTheme.Fail $errorHeader
                 Write-ErrorToScreen @formatErrorParams
             }
+
+            if ($PesterPreference.Output.Verbosity.Value -in 'Detailed', 'Diagnostic') {
+                # The blocks in this container never ran, so nothing printed their tests (#2646).
+                Write-UnrunTestsToScreen -Block $Context.Block -Margin $ReportStrings.Margin
+            }
         }
 
         if ('Normal' -eq $PesterPreference.Output.Verbosity.Value) {
@@ -859,6 +864,11 @@ function Get-WriteScreenPlugin ($Verbosity) {
         else {
             Write-PesterHostMessage -ForegroundColor $ReportTheme.BlockFail $errorHeader
             Write-ErrorToScreen @formatErrorParams
+        }
+
+        if ($PesterPreference.Output.Verbosity.Value -in 'Detailed', 'Diagnostic') {
+            # The tests in this block never ran, so nothing printed them (#2646).
+            Write-UnrunTestsToScreen -Block $Context.Block -Margin $error_margin
         }
     }
 
@@ -1127,6 +1137,42 @@ function Write-ErrorToScreen {
     }
     else {
         Write-PesterHostMessage -ForegroundColor $ReportTheme.Fail "$errorMessage"
+    }
+}
+
+function Write-UnrunTestsToScreen {
+    param ($Block, [string] $Margin, [string] $Path)
+
+    # A setup that throws fails every test under it, and those tests never run, so the per-test output
+    # step never fires and the screen said nothing about them. The result object and the xml reports
+    # have had them as failed all along, this only prints them (#2646).
+    #
+    # The name is all that is printed. The error belongs to the block or the container that failed and
+    # is already on the screen above this list, and repeating it once per test is the noise that kept
+    # these tests out of the output.
+    # Result is not on the test objects yet, it is assigned when the whole run is post-processed, so
+    # this is the condition that makes the test Failed there: it should have run, it did not, and it
+    # was not skipped. Order rather than Tests and Blocks, so the list comes out in the order the
+    # file declares.
+    #
+    # The path is built from the block, not taken from the test. A test's own ExpandedPath was built
+    # during discovery, so below a data-driven block it still holds the template, 'Test <_>.i1' under
+    # a block the run named 'Test a' (#2571). The root block of a container has no name to contribute.
+    if (-not $PSBoundParameters.ContainsKey('Path')) {
+        $Path = if ($Block.IsRoot) { '' } else { $Block.ExpandedPath }
+    }
+
+    foreach ($item in $Block.Order) {
+        $itemPath = if ([string]::IsNullOrEmpty($Path)) { $item.ExpandedName } else { "$Path.$($item.ExpandedName)" }
+
+        if ($item -is [Pester.Test]) {
+            if ($item.ShouldRun -and -not $item.Executed -and -not $item.Skip) {
+                Write-PesterHostMessage -ForegroundColor $ReportTheme.Fail "$Margin[-] $itemPath"
+            }
+        }
+        else {
+            Write-UnrunTestsToScreen -Block $item -Margin $Margin -Path $itemPath
+        }
     }
 }
 
