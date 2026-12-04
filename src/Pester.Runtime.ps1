@@ -630,17 +630,21 @@ function New-Test {
     }
 }
 
-function Expand-NameForSkippedTest {
-    # A skipped test never runs its setup, which is where <template> names are normally expanded
-    # (see the expansion setup in Invoke-TestItem). So a skipped data-driven test used to show the
-    # raw template, e.g. 'Value <_>' three times instead of 'Value foo' / 'Value bar' / ... (#2427).
+function Expand-NameFromData {
+    # Expands a <template> name against the -ForEach data alone, without running the test's setup.
+    # Invoke-TestItem calls this in two places: for a skipped test, which never runs the setup that
+    # normally expands the name and so used to show the raw template, e.g. 'Value <_>' three times
+    # instead of 'Value foo' / 'Value bar' / ... (#2427), and, when Debug.ShowStartMarkers is on, for
+    # a test that is about to run, before the plugin steps, so the start marker has a name to print
+    # (#2635).
     #
     # We expand the same way an executed test does: build the same #2044-safe expandable string and
     # evaluate the <template> expressions against the -ForEach data, in the test's session state, so a
     # skipped test gets the same name it would get when run (<_>, <Name>, but also <_.Length> etc.).
     # The only thing we don't have is the setup state, so if a template refers to something that only
-    # setup would define the expansion throws just like it would for a run, and we fall back to the raw
-    # template name rather than failing the skipped test.
+    # setup would define, the expansion throws and we fall back to the raw template name. For a skipped
+    # test that is the whole name it gets. For a test that is about to run it is only the name the start
+    # marker prints, and the setup expansion that follows fails the same way it does today.
     param (
         [string] $Name,
         $Data,
@@ -713,8 +717,8 @@ function Expand-NameForSkippedTest {
         if ($null -ne $expanded -and 0 -lt @($expanded).Count) { [string]$expanded[0] } else { $Name }
     }
     catch {
-        # A skipped test's name must never fail the run. If a template needs something only setup would
-        # provide, keep the raw template rather than throwing, same visible result as before the fix.
+        # Expanding a name must never fail the run. If a template needs something only setup would
+        # provide, keep the raw template rather than throwing.
         $Name
     }
 }
@@ -758,6 +762,22 @@ function Invoke-TestItem {
             Write-PesterDebugMessage -Scope Runtime "Running test '$($Test.Name)'."
         }
 
+        # <template> names are expanded by a setup scriptblock further down, which runs after the
+        # plugin steps below. The start marker is one of those plugin steps, so it printed
+        # '[|] Iteration <_>...' for every iteration of a data-driven test (#2635). Expand the name
+        # from the -ForEach data here, the same way a skipped test does, so the marker has something
+        # to print. The setup expands it again afterwards and that pass decides the final name,
+        # because it also sees what the setups defined.
+        #
+        # Only when the marker is actually printed. Expanding a name costs a parse and an invocation,
+        # and for 2000 data-driven tests that is about 200ms, which is not worth paying when nothing
+        # reads the name this early.
+        if ($PesterPreference.Debug.ShowStartMarkers.Value -and
+            ($null -ne $Test.Data -or -not [string]::IsNullOrEmpty($Test.GroupId)) -and ($Test.Name -like '*<*')) {
+            $testSessionStateInternal = $script:ScriptBlockSessionStateInternalProperty.GetValue($Test.ScriptBlock, $null)
+            $Test.ExpandedName = Expand-NameFromData -Name $Test.Name -Data $Test.Data -SessionStateInternal $testSessionStateInternal -FormatNicelyForTemplate $State.FormatNicelyForTemplate
+        }
+
         # no callbacks are provided because we are not transitioning between any states
         $frameworkSetupResult = Invoke-ScriptBlock `
             -OuterSetup @(
@@ -787,7 +807,7 @@ function Invoke-TestItem {
             # path uses before binding data (#2427).
             if (($null -ne $Test.Data -or -not [string]::IsNullOrEmpty($Test.GroupId)) -and ($Test.Name -like '*<*')) {
                 $testSessionStateInternal = $script:ScriptBlockSessionStateInternalProperty.GetValue($Test.ScriptBlock, $null)
-                $Test.ExpandedName = Expand-NameForSkippedTest -Name $Test.Name -Data $Test.Data -SessionStateInternal $testSessionStateInternal -FormatNicelyForTemplate $State.FormatNicelyForTemplate
+                $Test.ExpandedName = Expand-NameFromData -Name $Test.Name -Data $Test.Data -SessionStateInternal $testSessionStateInternal -FormatNicelyForTemplate $State.FormatNicelyForTemplate
                 $Test.ExpandedPath = "$($block.ExpandedPath).$($Test.ExpandedName)"
             }
 
