@@ -2437,6 +2437,24 @@ i -PassThru:$PassThru {
             $r.Containers[0].Blocks[0].Tests[0].Result | Verify-Equal 'Passed'
         }
 
+        t "A template that needs BeforeAll state does not fail the block (#2571)" {
+            # The early expansion evaluates the template, and $svc is not assigned until BeforeAll
+            # runs, so calling a method on it throws there. That must not fail the block. The pass
+            # after BeforeAll is the one that reports a template error, which is what happened
+            # before the early pass existed.
+            $sb = {
+                Describe 'service <($svc.GetType().Name)>' {
+                    BeforeAll { $svc = 'text' }
+                    It 'runs' { 1 | Should -Be 1 }
+                }
+            }
+
+            $container = New-PesterContainer -ScriptBlock $sb
+            $r = Invoke-Pester -Container $container -PassThru
+            $r.Containers[0].Blocks[0].ExpandedName | Verify-Equal 'service String'
+            $r.Containers[0].Blocks[0].Tests[0].Result | Verify-Equal 'Passed'
+        }
+
         t "ExpandedPath is expanded for parent blocks when test is skipped or fails in BeforeEach" {
             $sb = {
                 Describe 'd <_>' {

@@ -484,7 +484,17 @@ function Invoke-Block ($previousBlock) {
                                 $SessionStateInternal = $script:ScriptBlockSessionStateInternalProperty.GetValue($State.CurrentBlock.ScriptBlock, $null)
                                 $script:ScriptBlockSessionStateInternalProperty.SetValue($expandNameSb, $SessionStateInternal)
 
-                                $expandNameSb
+                                # The early pass gives up quietly. Expanding a name evaluates whatever the
+                                # templates contain, and a template that only resolves once BeforeAll has run,
+                                # e.g. '<($svc.GetType().Name)>' with $svc assigned there, throws. That error
+                                # used to surface after BeforeAll, where it is the author's own doing. Failing
+                                # the block before BeforeAll runs would break a file that works today, so the
+                                # early pass keeps whatever ExpandedName already holds, and the pass after
+                                # BeforeAll reports the error, exactly as it did before.
+                                $expandNameEarlySb = [ScriptBlock]::Create("try {`n" + $expandNameSb.ToString() + "`n}`ncatch { }")
+                                $script:ScriptBlockSessionStateInternalProperty.SetValue($expandNameEarlySb, $SessionStateInternal)
+
+                                $expandNameEarlySb
                             })
                         $(if (-not (Is-Discovery) -and (-not $Block.Skip)) {
                                 @($block.OneTimeTestSetup)
