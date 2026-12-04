@@ -95,3 +95,34 @@ matching the existing suppressions in `src/`.
 
 - Documentation is written in Markdown; update it when behavior changes.
 - Use fenced code blocks for multi-line examples in comment-based help.
+
+## Releasing
+
+The steps, in order, so they are not reconstructed from the git history each time.
+
+1. **One notes pass per release, in `docs/NEXT-RELEASE.md`.** The comment at the top of that
+   file says why the notes are not written per PR. A second pass before the release adds what
+   merged since the first one. Example: [#3046](https://github.com/pester/Pester/pull/3046) - *Release notes and branding for 6.3.0*.
+2. **Branding is a pull request.** `src/Pester.psd1` carries the version that ships:
+   `ModuleVersion`, `PrivateData.PSData.Prerelease`, and `ReleaseNotes` pointing at the tag URL.
+   A prerelease sets `Prerelease` to `'rc1'`, a stable release sets it to `''`. Examples:
+   [#2843](https://github.com/pester/Pester/pull/2843) - *Branding to 6.0.0*,
+   [#2972](https://github.com/pester/Pester/pull/2972) - *Branding to 6.1.0*,
+   [#3042](https://github.com/pester/Pester/pull/3042) - *Branding to 6.2.0*, and
+   [#2961](https://github.com/pester/Pester/pull/2961) - *Bump prerelease to 6.1.0-rc1*.
+3. **The draft release carries the tag name, and publishing it creates the tag.** There is no
+   `git tag` push and no API call that tags. The draft is made with the version as its tag name
+   and `main` as its target, and its body is `docs/NEXT-RELEASE.md` copied as it is, because
+   HTML comments do not render. Branding has to be merged before publishing: the tag lands on
+   the target commit, and that commit's manifest is what gets packaged.
+   A draft whose tag does not exist yet can come back with `tag_name` set to an
+   `untagged-<sha>` placeholder while the release name still reads the version, so read
+   `tag_name` back after editing a draft through the API.
+4. **The PowerShell Gallery push is a separate manual step.** `azure-pipelines-publish.yml` has
+   `trigger: none`, so it is started by hand in Azure DevOps. `publish/release.ps1` reads the
+   version from `src/Pester.psd1`, not from the tag, and pushes to the PowerShell Gallery, NuGet
+   and Chocolatey. Publishing the GitHub release only creates the tag.
+5. **After a stable release**, empty `docs/NEXT-RELEASE.md` for the next line. `docs/CHANGELOG.md`
+   is frozen at 5.x and says that newer releases are tracked only in GitHub releases, so there is
+   no changelog step. Generated documentation, such as the command reference and the configuration
+   tables, is regenerated in its own pull request after the release, never bundled with the notes.
