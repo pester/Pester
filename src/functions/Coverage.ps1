@@ -807,8 +807,10 @@ function Get-JaCoCoReportXml {
             $file = $command.File
             $function = $command.Function
             if (!$function) { $function = '<script>' }
-            # methods of different classes in one file can share a name (e.g. ToString), name them by their class
-            elseif ($command.Class) { $function = "$($command.Class).$function" }
+            elseif ($command.Class) {
+                # Methods of different classes in one file can share a name (e.g. ToString), so name them by their class.
+                $function = "$($command.Class).$function"
+            }
             $line = $command.StartLine.ToString()
 
             $missed = if ($command.Breakpoint.HitCount) { 0 } else { 1 }
@@ -1019,8 +1021,8 @@ function Get-CoberturaReportXml {
             continue
         }
 
-        # methods of different classes in one file can share a name (e.g. ToString), name them by their class
         if ($command.Class) {
+            # Methods of different classes in one file can share a name (e.g. ToString), so name them by their class.
             $method = "$($command.Class).$method"
         }
 
