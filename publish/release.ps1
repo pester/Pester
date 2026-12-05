@@ -164,28 +164,22 @@ finally {
 }
 
 # Publish to every feed, and keep going even if one fails, so a single broken feed does not
-# block the others. A feed that already has this version is not a failure, so the run can be
-# repeated after fixing one feed, and the feeds that already succeeded do not fail it. Collect
-# the real failures and fail the build at the end. The built packages are in tmp/ (kept as a
-# pipeline artifact), so any failed feed can be grabbed from the artifact and published by hand.
+# block the others. Collect the failures and fail the build at the end. The built packages are
+# in tmp/ (kept as a pipeline artifact), so any failed feed can be grabbed from the artifact and
+# published by hand.
 $failedFeeds = @()
 
 try {
     Publish-Module -Path $psGalleryDir -NuGetApiKey $PsGalleryApiKey -Verbose -Force
 }
 catch {
-    if ($_.FullyQualifiedErrorId -like '*AlreadyAvailable*' -or "$_" -like '*already available*') {
-        Write-Host "The PowerShell Gallery already has $version, nothing to push."
-    }
-    else {
-        Write-Warning "Failed to publish to PowerShell Gallery: $_"
-        $failedFeeds += 'PowerShell Gallery'
-    }
+    Write-Warning "Failed to publish to PowerShell Gallery: $_"
+    $failedFeeds += 'PowerShell Gallery'
 }
 
 if (-not $isPreRelease -or $Force) {
     try {
-        & nuget push $nupkg -Source https://api.nuget.org/v3/index.json -apikey $NugetApiKey -SkipDuplicate
+        & nuget push $nupkg -Source https://api.nuget.org/v3/index.json -apikey $NugetApiKey
         if (0 -ne $LASTEXITCODE) { throw "nuget push exited with code $LASTEXITCODE" }
     }
     catch {
@@ -194,7 +188,7 @@ if (-not $isPreRelease -or $Force) {
     }
 
     try {
-        & nuget push $nupkg -Source https://push.chocolatey.org/ -apikey $ChocolateyApiKey -SkipDuplicate
+        & nuget push $nupkg -Source https://push.chocolatey.org/ -apikey $ChocolateyApiKey
         if (0 -ne $LASTEXITCODE) { throw "nuget push exited with code $LASTEXITCODE" }
     }
     catch {
