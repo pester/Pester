@@ -83,12 +83,15 @@ InPesterModuleScope {
 
         Context "Characters that culture-aware comparison ignores" {
             # -eq and -ceq skip characters with no sort weight, so these all compared equal (#3115).
+            # The data holds code points, not the characters: test results are written as XML, and
+            # control characters are not allowed there.
             It "strings that differ only by <name> are not equal" -TestCases @(
-                @{ name = "ESC"; c = [char]0x1B }
-                @{ name = "NUL"; c = [char]0x00 }
-                @{ name = "zero-width space"; c = [char]0x200B }
-                @{ name = "soft hyphen"; c = [char]0x00AD }
+                @{ name = "ESC"; code = 0x1B }
+                @{ name = "NUL"; code = 0x00 }
+                @{ name = "zero-width space"; code = 0x200B }
+                @{ name = "soft hyphen"; code = 0x00AD }
             ) {
+                $c = [char]$code
                 Test-StringEqual -Expected "A(0B" -Actual "A$c(0B" | Verify-False
                 Test-StringEqual -Expected "A(0B" -Actual "A$c(0B" -CaseSensitive | Verify-False
             }
