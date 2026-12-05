@@ -141,8 +141,8 @@ if (0 -ne $LASTEXITCODE) {
 # Pack the PowerShell Gallery module into a .nupkg under tmp/ so the exact package we publish
 # is captured as a build artifact. Publish-Module otherwise packs into a random system temp
 # folder and discards it, so a failed gallery push leaves us with no package to inspect or
-# publish manually. Do this before the gallery push, because that push aborts the script on
-# failure (ErrorActionPreference = 'Stop').
+# publish manually. Do this before the gallery push, so the package is there even when the push
+# fails.
 $psGalleryPackageDir = "$PSScriptRoot/../tmp/PSGallery-package"
 if (Test-Path $psGalleryPackageDir) {
     Remove-Item -Recurse -Force $psGalleryPackageDir
@@ -163,12 +163,49 @@ finally {
     Get-PSRepository -Name $localRepository -ErrorAction SilentlyContinue | Unregister-PSRepository
 }
 
-Publish-Module -Path $psGalleryDir -NuGetApiKey $PsGalleryApiKey -Verbose -Force
+# Publish to every feed, and keep going even if one fails, so a single broken feed does not
+# block the others. A feed that already has this version is not a failure, so the run can be
+# repeated after fixing one feed, and the feeds that already succeeded do not fail it. Collect
+# the real failures and fail the build at the end. The built packages are in tmp/ (kept as a
+# pipeline artifact), so any failed feed can be grabbed from the artifact and published by hand.
+$failedFeeds = @()
+
+try {
+    Publish-Module -Path $psGalleryDir -NuGetApiKey $PsGalleryApiKey -Verbose -Force
+}
+catch {
+    if ($_.FullyQualifiedErrorId -like '*AlreadyAvailable*' -or "$_" -like '*already available*') {
+        Write-Host "The PowerShell Gallery already has $version, nothing to push."
+    }
+    else {
+        Write-Warning "Failed to publish to PowerShell Gallery: $_"
+        $failedFeeds += 'PowerShell Gallery'
+    }
+}
 
 if (-not $isPreRelease -or $Force) {
-    & nuget push $nupkg -Source https://api.nuget.org/v3/index.json -apikey $NugetApiKey
-    & nuget push $nupkg -Source https://push.chocolatey.org/ -apikey $ChocolateyApiKey
+    try {
+        & nuget push $nupkg -Source https://api.nuget.org/v3/index.json -apikey $NugetApiKey -SkipDuplicate
+        if (0 -ne $LASTEXITCODE) { throw "nuget push exited with code $LASTEXITCODE" }
+    }
+    catch {
+        Write-Warning "Failed to push to NuGet.org: $_"
+        $failedFeeds += 'NuGet.org'
+    }
+
+    try {
+        & nuget push $nupkg -Source https://push.chocolatey.org/ -apikey $ChocolateyApiKey -SkipDuplicate
+        if (0 -ne $LASTEXITCODE) { throw "nuget push exited with code $LASTEXITCODE" }
+    }
+    catch {
+        Write-Warning "Failed to push to Chocolatey: $_"
+        $failedFeeds += 'Chocolatey'
+    }
 }
 else {
     Write-Host "This is pre-release $version, not pushing to Nuget and Chocolatey."
+}
+
+if (0 -lt $failedFeeds.Count) {
+    throw "Failed to publish to: $($failedFeeds -join ', '). Grab the built packages from the tmp/ pipeline artifact and publish them by hand."
 }
