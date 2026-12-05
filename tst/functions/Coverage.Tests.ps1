@@ -1126,6 +1126,20 @@ InPesterModuleScope {
                 $PesterTests = $coverageInfo | Select-Object -ExpandProperty Path
                 $PesterTests | Should-BeString $path
             }
+            It 'Returns no coverage info when a wildcard matches no files' {
+                $coverageInfo = Get-CoverageInfoFromUserInput "$(Join-Path -Path $root -ChildPath *.missing)"
+                $coverageInfo | Should-BeNull
+            }
+            It 'Ignores an unmatched wildcard when another coverage path resolves' {
+                $coverageInfo = Get-CoverageInfoFromUserInput @{
+                    Path = @(
+                        "$(Join-Path -Path $root -ChildPath *.missing)"
+                        "$(Join-Path -Path $root -ChildPath *.psm1)"
+                    )
+                }
+                @($coverageInfo).Count | Should-Be 1
+                $coverageInfo.Path | Should-BeString $(Join-Path -Path $root -ChildPath TestScript.psm1)
+            }
         }
         Context 'Using object-input' {
             It 'Excludes test files when IncludeTests is not specified' {

@@ -232,6 +232,13 @@ function Get-CodeCoverageFilePaths {
 
     $testsPattern = "*$($PesterPreference.Run.TestExtension.Value)"
 
+    # Resolve-Path returns no output for a wildcard with no matches when its
+    # parent exists. There is nothing to enumerate in that case, and passing
+    # an empty LiteralPath collection to Get-ChildItem binds null instead.
+    if (-not $Paths) {
+        return
+    }
+
     [string[]] $filteredFiles = @(foreach ($file in (& $SafeCommands['Get-ChildItem'] -LiteralPath $Paths -File -Recurse:$RecursePaths)) {
             if (('.ps1', '.psm1') -contains $file.Extension -and ($IncludeTests -or $file.Name -notlike $testsPattern)) {
                 $file.FullName
