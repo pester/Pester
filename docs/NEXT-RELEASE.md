@@ -27,19 +27,6 @@
 > 🙋 Want to share feedback or report a bug? Open an [issue](https://github.com/pester/Pester/issues/new/choose)
 > or start a [discussion](https://github.com/pester/Pester/discussions).
 
-A skipped test can say why it was skipped. `It`, `Describe` and `Context` take `-Because`, and
-the reason reaches the result object and the reports. A configuration mistake is an error now,
-instead of a warning that scrolls past in CI, and one conversion names every problem it found
-instead of stopping at the first. Several assertions used to finish without asserting anything
-when the input was not a shape they handle, and they fail now, so a test of yours that was not
-testing anything will start failing. `Mock` takes `-Aggregate`, which makes a mock of a command that
-aggregates the pipeline return once instead of once per piped item. A `Should -Invoke` failure
-points at the line that made the call instead of the line the `Mock` was defined on. Pester 6
-refuses to load next to Pester 4, instead of loading into the middle of a Pester 4 run and leaving
-it reporting zero tests. A mock assertion written directly in a `Describe` or `Context` body fails
-discovery, instead of passing without asserting anything. And the experimental parallel runner
-stopped failing to import modules.
-
 - [What's new?](#6.3.0-whats-new)
   - [Say why a test is skipped](#6.3.0-say-why-a-test-is-skipped)
   - [A bad configuration is an error, and it names every problem](#6.3.0-a-bad-configuration-is-an-error)
