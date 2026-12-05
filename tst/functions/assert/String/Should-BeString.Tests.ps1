@@ -99,6 +99,14 @@ InPesterModuleScope {
                 Test-StringEqual -Expected "A$esc(0B" -Actual "A$esc(0B" -CaseSensitive | Verify-True
             }
 
+            It "strings with the same text in different Unicode normalization forms are not equal" {
+                # Ordinal comparison compares code points, so precomposed U+00E9 and e + U+0301 differ.
+                $nfc = "caf$([char]0x00E9)"
+                $nfd = "cafe$([char]0x0301)"
+                Test-StringEqual -Expected $nfc -Actual $nfd | Verify-False
+                Test-StringEqual -Expected $nfc -Actual $nfd.Normalize() | Verify-True
+            }
+
             It "strings with different case of non-ASCII letters are equal. comparing '<l>':'<r>'" -TestCases @(
                 @{ l = "ÄÖÜ"; r = "äöü" }
                 @{ l = "ΣΑΣ"; r = "σασ" }
