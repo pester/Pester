@@ -16,7 +16,12 @@
   reasoning, so this is not reconstructing anything from raw commit messages.
 
   The file is copied into the GitHub release body as it is, HTML comments do not render.
-  When the stable release ships it is copied one last time, then emptied for the next line.
+  When the stable release ships it is copied one last time, and the branding pull request
+  for the next version is what empties it.
+
+  Do not hand-wrap the prose. GitHub renders a release body with hard line breaks, so every
+  wrap point in a paragraph shows up as a line break in the release. One line per paragraph
+  and one line per list item. Code blocks and tables are not affected.
 
   Anchors are prefixed with the release line (6.3.0-...) so they stay valid across the
   prereleases and do not collide with other releases on the /releases page.
