@@ -80,6 +80,33 @@ InPesterModuleScope {
                 Test-StringEqual -Expected "a`r`nb" -Actual "a`r`n`r`nb" -NormalizeLineEnding | Verify-False
             }
         }
+
+        Context "Characters that culture-aware comparison ignores" {
+            # -eq and -ceq skip characters with no sort weight, so these all compared equal (#3115).
+            It "strings that differ only by <name> are not equal" -TestCases @(
+                @{ name = "ESC"; c = [char]0x1B }
+                @{ name = "NUL"; c = [char]0x00 }
+                @{ name = "zero-width space"; c = [char]0x200B }
+                @{ name = "soft hyphen"; c = [char]0x00AD }
+            ) {
+                Test-StringEqual -Expected "A(0B" -Actual "A$c(0B" | Verify-False
+                Test-StringEqual -Expected "A(0B" -Actual "A$c(0B" -CaseSensitive | Verify-False
+            }
+
+            It "strings with the same characters, including control characters, are equal" {
+                $esc = [char]0x1B
+                Test-StringEqual -Expected "A$esc(0B" -Actual "A$esc(0B" | Verify-True
+                Test-StringEqual -Expected "A$esc(0B" -Actual "A$esc(0B" -CaseSensitive | Verify-True
+            }
+
+            It "strings with different case of non-ASCII letters are equal. comparing '<l>':'<r>'" -TestCases @(
+                @{ l = "ÄÖÜ"; r = "äöü" }
+                @{ l = "ΣΑΣ"; r = "σασ" }
+            ) {
+                Test-StringEqual -Expected $l -Actual $r | Verify-True
+                Test-StringEqual -Expected $l -Actual $r -CaseSensitive | Verify-False
+            }
+        }
     }
 }
 
@@ -168,6 +195,12 @@ But was:  'abc'
         It "Normalizing newlines still compares indentation and blank lines" {
             { "a`nb" | Should-BeString -Expected "a`n`nb" -NormalizeLineEnding } | Verify-AssertionFailed
         }
+
+        It "Fails when strings differ only by an ESC character" {
+            $esc = [char]0x1B
+            { "A$esc(0B" | Should-BeString -Expected "A(0B" } | Verify-AssertionFailed
+            { "A$esc(0B" | Should-BeString -Expected "A(0B" -CaseSensitive } | Verify-AssertionFailed
+        }
     }
 
     It "Can be called with positional parameters" {
@@ -221,6 +254,19 @@ Strings differ at index 3.
 Expected: 'abc␍␊def'
 But was:  'abc␊def'
            ---^
+'@ -replace "`r`n", "`n")
+    }
+
+    It "Shows an ESC character in the diff as a visible symbol" {
+        $err = { "A$([char]0x1B)(0B" | Should-BeString "A(0B" } | Verify-AssertionFailed
+        $err.Exception.Message | Verify-Equal (@'
+Expected strings to be the same, but they were different.
+Expected length: 4
+Actual length:   5
+Strings differ at index 1.
+Expected: 'A(0B'
+But was:  'A␛(0B'
+           -^
 '@ -replace "`r`n", "`n")
     }
 }
