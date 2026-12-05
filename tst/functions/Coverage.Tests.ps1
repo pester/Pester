@@ -308,22 +308,22 @@ InPesterModuleScope {
                                 <counter type="LINE" missed="0" covered="3" />
                                 <counter type="METHOD" missed="0" covered="1" />
                             </method>
-                            <method name="MyBaseClass" desc="()" line="31">
+                            <method name="MyBaseClass.MyBaseClass" desc="()" line="31">
                                 <counter type="INSTRUCTION" missed="0" covered="1" />
                                 <counter type="LINE" missed="0" covered="1" />
                                 <counter type="METHOD" missed="0" covered="1" />
                             </method>
-                            <method name="MyClass" desc="()" line="39">
+                            <method name="MyClass.MyClass" desc="()" line="39">
                                 <counter type="INSTRUCTION" missed="0" covered="1" />
                                 <counter type="LINE" missed="0" covered="1" />
                                 <counter type="METHOD" missed="0" covered="1" />
                             </method>
-                            <method name="MethodOne" desc="()" line="44">
+                            <method name="MyClass.MethodOne" desc="()" line="44">
                                 <counter type="INSTRUCTION" missed="0" covered="1" />
                                 <counter type="LINE" missed="0" covered="1" />
                                 <counter type="METHOD" missed="0" covered="1" />
                             </method>
-                            <method name="MethodTwo" desc="()" line="49">
+                            <method name="MyClass.MethodTwo" desc="()" line="49">
                                 <counter type="INSTRUCTION" missed="1" covered="0" />
                                 <counter type="LINE" missed="1" covered="0" />
                                 <counter type="METHOD" missed="1" covered="0" />
@@ -495,22 +495,22 @@ InPesterModuleScope {
                                                 <line number="22" hits="0" />
                                             </lines>
                                         </method>
-                                        <method name="MethodOne" signature="()">
-                                            <lines>
-                                                <line number="44" hits="1" />
-                                            </lines>
-                                        </method>
-                                        <method name="MethodTwo" signature="()">
-                                            <lines>
-                                                <line number="49" hits="0" />
-                                            </lines>
-                                        </method>
-                                        <method name="MyBaseClass" signature="()">
+                                        <method name="MyBaseClass.MyBaseClass" signature="()">
                                             <lines>
                                                 <line number="31" hits="1" />
                                             </lines>
                                         </method>
-                                        <method name="MyClass" signature="()">
+                                        <method name="MyClass.MethodOne" signature="()">
+                                            <lines>
+                                                <line number="44" hits="1" />
+                                            </lines>
+                                        </method>
+                                        <method name="MyClass.MethodTwo" signature="()">
+                                            <lines>
+                                                <line number="49" hits="0" />
+                                            </lines>
+                                        </method>
+                                        <method name="MyClass.MyClass" signature="()">
                                             <lines>
                                                 <line number="39" hits="1" />
                                             </lines>
@@ -867,6 +867,73 @@ InPesterModuleScope {
 
                 It 'Reports the proper number of hit commands' {
                     $coverageReport.HitCommands.Count | Should-Be 2
+                }
+
+                AfterAll {
+                    if ($UseBreakpoints) {
+                        Exit-CoverageAnalysis -CommandCoverage $breakpoints
+                    }
+                }
+            }
+
+            Context 'Methods with the same name in different classes using <description>' -Foreach @(
+                @{ UseBreakpoints = $true; Description = "breakpoints" }
+                @{ UseBreakpoints = $false; Description = "Profiler based cc" }
+            ) {
+                BeforeAll {
+                    $sameNameScriptPath = Join-Path -Path $root -ChildPath SameNameMethods.ps1
+                    Set-Content -Path $sameNameScriptPath -Value @'
+class Person {
+    # an explicit constructor avoids PowerShell/PowerShell#16874 in the profiler based run
+    Person() { }
+
+    [string] ToString() {
+        return 'person'
+    }
+}
+
+class Employee : Person {
+    [string] ToString() {
+        return 'employee'
+    }
+}
+
+$person = [Person]::new()
+$null = $person.ToString()
+'@
+
+                    $breakpoints = Enter-CoverageAnalysis -CodeCoverage $sameNameScriptPath -UseBreakpoints $UseBreakpoints
+
+                    if ($UseBreakpoints) {
+                        & $sameNameScriptPath
+                    }
+                    else {
+                        $patched, $tracer = Start-TraceScript $breakpoints
+                        try { & $sameNameScriptPath } finally { Stop-TraceScript -Patched $patched }
+                        $measure = $tracer.Hits
+                    }
+
+                    $coverageReport = Get-CoverageReport -CommandCoverage $breakpoints -Measure $measure
+                }
+
+                It 'JaCoCo reports each method under its class name' {
+                    [xml] $jaCoCoReportXml = Get-JaCoCoReportXml -CommandCoverage $breakpoints -TotalMilliseconds 10000 -CoverageReport $coverageReport -ReportRoot $TestDrive
+                    $methods = $jaCoCoReportXml.report.package.class.method
+                    $methods.name | Should-BeCollection @('Person.ToString', 'Employee.ToString', '<script>')
+                    $methods[0].line | Should-BeString '6'
+                    ($methods[0].counter | Where-Object type -EQ 'LINE').covered | Should-BeString '1'
+                    $methods[1].line | Should-BeString '12'
+                    ($methods[1].counter | Where-Object type -EQ 'LINE').missed | Should-BeString '1'
+                }
+
+                It 'Cobertura reports each method under its class name' {
+                    [xml] $coberturaReportXml = Get-CoberturaReportXml -TotalMilliseconds 10000 -CoverageReport $coverageReport -ReportRoot $TestDrive
+                    $methods = $coberturaReportXml.coverage.packages.package.classes.class.methods.method
+                    $methods.name | Should-BeCollection @('Employee.ToString', 'Person.ToString')
+                    $methods[0].lines.line.number | Should-BeString '12'
+                    $methods[0].lines.line.hits | Should-BeString '0'
+                    $methods[1].lines.line.number | Should-BeString '6'
+                    $methods[1].lines.line.hits | Should-BeString '1'
                 }
 
                 AfterAll {
