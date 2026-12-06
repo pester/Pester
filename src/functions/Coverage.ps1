@@ -201,7 +201,11 @@ function Resolve-CoverageInfo {
 
     try {
         $resolvedPaths = foreach ($path in $paths) {
-            & $SafeCommands['Resolve-Path'] -Path $path -ErrorAction Stop
+            $matchingPaths = @(& $SafeCommands['Resolve-Path'] -Path $path -ErrorAction Stop)
+            if ($matchingPaths.Count -eq 0) {
+                & $SafeCommands['Write-Warning'] "CodeCoverage path '$path' matched no paths and will be ignored."
+            }
+            $matchingPaths
         }
     }
     catch {
