@@ -1126,6 +1126,30 @@ InPesterModuleScope {
                 $PesterTests = $coverageInfo | Select-Object -ExpandProperty Path
                 $PesterTests | Should-BeString $path
             }
+            It 'Warns and returns no coverage info when a wildcard matches no paths' {
+                $missingPath = Join-Path -Path $root -ChildPath *.missing
+                $output = @(Get-CoverageInfoFromUserInput $missingPath 3>&1)
+                $warnings = @($output | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+                $warnings.Count | Should-Be 1
+                $warnings[0].Message | Should-BeString "CodeCoverage path '$missingPath' matched no paths and will be ignored."
+                $coverageInfo = $output | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] }
+                $coverageInfo | Should-BeNull
+            }
+            It 'Warns for an unmatched wildcard when another coverage path resolves' {
+                $missingPath = Join-Path -Path $root -ChildPath *.missing
+                $output = @(Get-CoverageInfoFromUserInput @{
+                    Path = @(
+                        $missingPath
+                        "$(Join-Path -Path $root -ChildPath *.psm1)"
+                    )
+                } 3>&1)
+                $warnings = @($output | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+                $warnings.Count | Should-Be 1
+                $warnings[0].Message | Should-BeString "CodeCoverage path '$missingPath' matched no paths and will be ignored."
+                $coverageInfo = $output | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] }
+                @($coverageInfo).Count | Should-Be 1
+                $coverageInfo.Path | Should-BeString $(Join-Path -Path $root -ChildPath TestScript.psm1)
+            }
         }
         Context 'Using object-input' {
             It 'Excludes test files when IncludeTests is not specified' {
