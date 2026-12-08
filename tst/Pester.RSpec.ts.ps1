@@ -2115,6 +2115,70 @@ i -PassThru:$PassThru {
 
     }
 
+    b "Pester internals do not leak into the caller's scope" {
+        t "Invoke-Pester does not overwrite the caller's variables" {
+            # The wrapper that pushes a new script scope was dot-sourced into the caller's scope, so
+            # its parameters $p and $d replaced the caller's own: $p became the path to Pester.ps1,
+            # and a script writing to "its" $p afterwards wrote into the module.
+            $p = "caller's p"
+            $d = "caller's d"
+
+            $sb = {
+                Describe "d1" {
+                    It "i1" { }
+                }
+            }
+
+            $result = Invoke-Pester -Container (New-PesterContainer -ScriptBlock $sb) -PassThru
+            $result.Containers[0].Blocks[0].Tests[0].Result | Verify-Equal "Passed"
+            $p | Verify-Equal "caller's p"
+            $d | Verify-Equal "caller's d"
+        }
+
+        t "Invoke-Pester does not define variables in the caller's scope" {
+
+            $sb = {
+                Describe "d1" {
+                    It "i1" { }
+                }
+            }
+
+            $result = Invoke-Pester -Container (New-PesterContainer -ScriptBlock $sb) -PassThru
+            $result.Containers[0].Blocks[0].Tests[0].Result | Verify-Equal "Passed"
+            $leaked = @(Get-Variable -Name p, d -Scope Local -ErrorAction Ignore).ForEach({ $_.Name })
+            ($leaked -join ", ") | Verify-Equal ""
+        }
+
+        t "A test file runs twice in the same session" {
+            # The same leak made the second run read Pester.ps1 as the test file, so the run found
+            # no tests and reported a container error that named neither the caller's path nor the
+            # overwritten variable.
+            try {
+                $tmp = "$([IO.Path]::GetTempPath())/$([Guid]::NewGuid())"
+                $null = New-Item $tmp -Force -ItemType Container
+                $p = "$tmp/minimal.Tests.ps1"
+                Set-Content -Path $p -Value @'
+Describe "d1" {
+    It "i1" { }
+}
+'@
+
+                $first = Invoke-Pester -Path $p -PassThru -Output None
+                $first.TotalCount | Verify-Equal 1
+                $p | Verify-Equal "$tmp/minimal.Tests.ps1"
+
+                $second = Invoke-Pester -Path $p -PassThru -Output None
+                $second.TotalCount | Verify-Equal 1
+                $second.FailedCount | Verify-Equal 0
+            }
+            finally {
+                if ($null -ne $tmp -and (Test-Path $tmp)) {
+                    Remove-Item $tmp -Recurse -Force
+                }
+            }
+        }
+    }
+
     b "Pester can throw on failed run" {
         t "Exception is thrown" {
 
