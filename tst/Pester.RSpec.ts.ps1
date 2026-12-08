@@ -2317,6 +2317,75 @@ i -PassThru:$PassThru {
             finally { $env:PESTER_TEMPLATE_PROBE = $null }
         }
 
+        t "a template qualified by something that is neither a scope nor a drive stays as it was written (#3120)" {
+            # '<w:p>' became $null and '</w:p>' failed the test with a CommandNotFoundException for
+            # '$/w:p', so an XML tag in a name could not be written without escaping it.
+            $sb = {
+                Describe 'd <w:p></w:p>' {
+                    It 'i <w:p>text</w:p>' { 1 | Should -Be 1 }
+                }
+            }
+
+            $container = New-PesterContainer -ScriptBlock $sb
+            $r = Invoke-Pester -Container $container -PassThru
+            $r.Containers[0].Blocks[0].ExpandedName | Verify-Equal 'd <w:p></w:p>'
+            $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'i <w:p>text</w:p>'
+            $r.Containers[0].Blocks[0].Tests[0].Result | Verify-Equal 'Passed'
+        }
+
+        t "a skipped test keeps a template qualified by something that is neither a scope nor a drive as it was written (#3120)" {
+            # A skipped test expands its name without running it, and only when it has data.
+            $sb = {
+                Describe 'd' {
+                    It 'skip <w:p> <_>' -Skip -ForEach 1 { }
+                    It 'skip </w:p> <_>' -Skip -ForEach 1 { }
+                }
+            }
+
+            $container = New-PesterContainer -ScriptBlock $sb
+            $r = Invoke-Pester -Container $container -PassThru
+            $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'skip <w:p> 1'
+            $r.Containers[0].Blocks[0].Tests[1].ExpandedName | Verify-Equal 'skip </w:p> 1'
+        }
+
+        t "a template qualified by a scope is still evaluated, there is no drive named global (#3120)" {
+            $global:PesterTemplateProbe3120 = 41
+            try {
+                $sb = {
+                    Describe 'd' {
+                        It 'i <global:PesterTemplateProbe3120 + 1>' { }
+                    }
+                }
+
+                $container = New-PesterContainer -ScriptBlock $sb
+                $r = Invoke-Pester -Container $container -PassThru
+                $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'i 42'
+            }
+            finally { Remove-Variable -Name PesterTemplateProbe3120 -Scope Global }
+        }
+
+        t "a template qualified by a drive that exists is still evaluated (#3120)" {
+            $root = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType Directory -Path $root
+            try {
+                Set-Content -LiteralPath (Join-Path $root 'p') -Value 'from the drive'
+                $sb = {
+                    param ($Root)
+                    BeforeAll { $null = New-PSDrive -Name pw3120 -PSProvider FileSystem -Root $Root }
+                    Describe 'd' {
+                        It 'i <pw3120:p>' { }
+                    }
+                }
+
+                $container = New-PesterContainer -ScriptBlock $sb -Data @{ Root = $root }
+                $r = Invoke-Pester -Container $container -PassThru
+                $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'i from the drive'
+            }
+            finally {
+                Remove-Item -LiteralPath $root -Recurse -Force
+            }
+        }
+
         t "a skipped test keeps a template whose variable does not exist as it was written (#3048)" {
             $sb = {
                 Describe 'd' {
