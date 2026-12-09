@@ -13,6 +13,12 @@ InPesterModuleScope {
             $exception = { Should-NotBeString -Expected "abc" -Actual "abc" } | Verify-AssertionFailed
             "$exception" | Verify-Equal $expected
         }
+
+        It "shows control characters as visible symbols, so they don't reach the terminal" {
+            $esc = [char]0x1B
+            $actual = Get-StringNotEqualDefaultFailureMessage -Expected "A$esc(0B" -Actual "A$esc(0B"
+            $actual | Verify-Equal "Expected the strings to be different but they were the same 'A␛(0B'."
+        }
     }
 }
 
@@ -65,6 +71,17 @@ Describe "Should-NotBeString" {
 
         It "Passes when strings differ in more than line ending style" {
             "a`nb" | Should-NotBeString -Expected "a`n`nb" -NormalizeLineEnding
+        }
+
+        It "Passes when strings differ only by an ESC character" {
+            $esc = [char]0x1B
+            "A$esc(0B" | Should-NotBeString -Expected "A(0B"
+            "A$esc(0B" | Should-NotBeString -Expected "A(0B" -CaseSensitive
+        }
+
+        It "Fails when strings are the same, including an ESC character" {
+            $esc = [char]0x1B
+            { "A$esc(0B" | Should-NotBeString -Expected "A$esc(0B" } | Verify-AssertionFailed
         }
     }
 
