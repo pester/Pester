@@ -16,9 +16,10 @@
   reasoning, so this is not reconstructing anything from raw commit messages.
 
   The file is copied into the GitHub release body from the heading down. This comment stays
-  behind. It does not render on the release page, but it is still in the body, where the API,
-  the edit view and the notification email show it, and 6.2.0 and 6.3.0 shipped with it before
-  anyone noticed.
+  behind. It does not render on the release page, but it is still in the body, so the API, the
+  edit view, the notification email and anything that copies the notes on show it in full. A
+  dependency update bot pasted it into a pull request in another repository, which is how it was
+  reported after 6.2.0 and 6.3.0 had both shipped with it.
 
   When the stable release ships the notes are copied one last time, and the branding pull
   request for the next version is what empties the file.

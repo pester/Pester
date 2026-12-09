@@ -125,7 +125,8 @@ The steps, in order, so they are not reconstructed from the git history each tim
 5. **The notes become the release body, and the file is cleared when the next version is
    branded.** Copy `docs/NEXT-RELEASE.md` from its `# Pester X.Y.Z` heading down, and leave the
    HTML comment at the top of the file behind. The comment does not render on the release page,
-   but it is still in the body, where the API, the edit view and the notification email show it.
+   but it is still in the body, so the API, the edit view, the notification email and any
+   dependency update bot that copies the notes into a pull request show it in full.
    `docs/NEXT-RELEASE.md` stays as it is after the release, and the branding pull
    request for the next version is what clears it and starts the next line's notes.
    `docs/CHANGELOG.md` is frozen at 5.x and says that newer releases are tracked only in GitHub
