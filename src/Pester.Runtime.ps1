@@ -431,7 +431,19 @@ function Invoke-Block ($previousBlock) {
                                                 # The variable a template starts with, e.g. 'Foo' in '<Foo.Bar>'. [regex]::Match rather
                                                 # than -match, which would write to the user's $Matches.
                                                 $private:____PesterExpandedVarMatch = [regex]::Match($private:____PesterExpandedToken, '^[\w:]+')
-                                                if (-not $private:____PesterExpandedVarMatch.Success -or $private:____PesterExpandedVarMatch.Value.Contains(':')) {
+                                                # A template qualified by something that is neither a scope nor a drive, e.g. the XML tag
+                                                # '<w:p>' or '</w:p>' in a name, is text rather than a variable, so keep it as it was written,
+                                                # like a variable that does not exist (#3120). It used to expand to $null, or to fail the test
+                                                # with a CommandNotFoundException for '$/w:p'. Whether the drive exists is checked in the
+                                                # expandable string, in the scope the template itself would resolve in.
+                                                $private:____PesterExpandedQualifier = [regex]::Match($private:____PesterExpandedToken, '^(/?)(\w+):(?!:)')
+                                                if ($private:____PesterExpandedQualifier.Success -and $private:____PesterExpandedQualifier.Groups[1].Value) {
+                                                    $null = $private:____PesterExpandedName.Append('$(''<').Append($private:____PesterExpandedToken.Replace("'", "''")).Append('>'')')
+                                                }
+                                                elseif ($private:____PesterExpandedQualifier.Success -and $private:____PesterExpandedQualifier.Groups[2].Value -notin 'global', 'local', 'script', 'private', 'using') {
+                                                    $null = $private:____PesterExpandedName.Append('$(if ($ExecutionContext.SessionState.Drive.GetAll().Name -contains ''').Append($private:____PesterExpandedQualifier.Groups[2].Value).Append(''') { & $____Pester.FormatNicelyForTemplate ($').Append($private:____PesterExpandedToken).Append(') } else { ''<').Append($private:____PesterExpandedToken.Replace("'", "''")).Append('>'' })')
+                                                }
+                                                elseif (-not $private:____PesterExpandedVarMatch.Success -or $private:____PesterExpandedVarMatch.Value.Contains(':')) {
                                                     # Not a plain variable: '<(Get-Date)>' is an expression, and '<env:HOME>' or
                                                     # '<variable:gv>' names a provider path that PSVariable.Get does not resolve, so a
                                                     # qualified template is evaluated the way it always was.
@@ -673,7 +685,16 @@ function Expand-NameFromData {
             # whatever is in scope here.
             $token = $match.Groups[1].Value
             $varMatch = [regex]::Match($token, '^[\w:]+')
-            if (-not $varMatch.Success -or $varMatch.Value.Contains(':')) {
+            # Same as the executed expansion: a template qualified by something that is neither a
+            # scope nor a drive, e.g. '<w:p>' or '</w:p>', stays as it was written (#3120).
+            $qualifier = [regex]::Match($token, '^(/?)(\w+):(?!:)')
+            if ($qualifier.Success -and $qualifier.Groups[1].Value) {
+                $null = $builder.Append('$(''<').Append($token.Replace("'", "''")).Append('>'')')
+            }
+            elseif ($qualifier.Success -and $qualifier.Groups[2].Value -notin 'global', 'local', 'script', 'private', 'using') {
+                $null = $builder.Append('$(if ($ExecutionContext.SessionState.Drive.GetAll().Name -contains ''').Append($qualifier.Groups[2].Value).Append(''') { & $____PesterFormatNicelyForTemplate ($').Append($token).Append(') } else { ''<').Append($token.Replace("'", "''")).Append('>'' })')
+            }
+            elseif (-not $varMatch.Success -or $varMatch.Value.Contains(':')) {
                 # Not a plain variable: '<(Get-Date)>' is an expression, and '<env:HOME>' or
                 # '<variable:gv>' names a provider path that PSVariable.Get does not resolve, so a
                 # qualified template is evaluated the way it always was.
@@ -895,7 +916,19 @@ function Invoke-TestItem {
                                         # The variable a template starts with, e.g. 'Foo' in '<Foo.Bar>'. [regex]::Match rather
                                         # than -match, which would write to the user's $Matches.
                                         $private:____PesterExpandedVarMatch = [regex]::Match($private:____PesterExpandedToken, '^[\w:]+')
-                                        if (-not $private:____PesterExpandedVarMatch.Success -or $private:____PesterExpandedVarMatch.Value.Contains(':')) {
+                                        # A template qualified by something that is neither a scope nor a drive, e.g. the XML tag
+                                        # '<w:p>' or '</w:p>' in a name, is text rather than a variable, so keep it as it was written,
+                                        # like a variable that does not exist (#3120). It used to expand to $null, or to fail the test
+                                        # with a CommandNotFoundException for '$/w:p'. Whether the drive exists is checked in the
+                                        # expandable string, in the scope the template itself would resolve in.
+                                        $private:____PesterExpandedQualifier = [regex]::Match($private:____PesterExpandedToken, '^(/?)(\w+):(?!:)')
+                                        if ($private:____PesterExpandedQualifier.Success -and $private:____PesterExpandedQualifier.Groups[1].Value) {
+                                            $null = $private:____PesterExpandedName.Append('$(''<').Append($private:____PesterExpandedToken.Replace("'", "''")).Append('>'')')
+                                        }
+                                        elseif ($private:____PesterExpandedQualifier.Success -and $private:____PesterExpandedQualifier.Groups[2].Value -notin 'global', 'local', 'script', 'private', 'using') {
+                                            $null = $private:____PesterExpandedName.Append('$(if ($ExecutionContext.SessionState.Drive.GetAll().Name -contains ''').Append($private:____PesterExpandedQualifier.Groups[2].Value).Append(''') { & $____Pester.FormatNicelyForTemplate ($').Append($private:____PesterExpandedToken).Append(') } else { ''<').Append($private:____PesterExpandedToken.Replace("'", "''")).Append('>'' })')
+                                        }
+                                        elseif (-not $private:____PesterExpandedVarMatch.Success -or $private:____PesterExpandedVarMatch.Value.Contains(':')) {
                                             # Not a plain variable: '<(Get-Date)>' is an expression, and '<env:HOME>' or
                                             # '<variable:gv>' names a provider path that PSVariable.Get does not resolve, so a
                                             # qualified template is evaluated the way it always was.
