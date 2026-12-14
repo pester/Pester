@@ -3201,6 +3201,8 @@ function New-BlockContainerObject {
 
 function Invoke-File {
     [CmdletBinding()]
+    # $PSScriptRoot and $PSCommandPath are assigned on purpose below, see the comment there (#3130).
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidAssignmentToAutomaticVariable', '', Justification = 'The dot-sourced file has to see its own folder, not the wrapper�s')]
     param(
         [Parameter(Mandatory = $true)]
         [String]
