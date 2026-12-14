@@ -51,11 +51,13 @@ function Get-MockPlugin () {
 # Tracks the modules we are currently executing inside of via InModuleScope, innermost last.
 # Used to tell an intentional in-module mock (InModuleScope M { Mock ... }) from a mock that
 # merely originates in a helper function that happens to live in a module (#2025).
-$script:PesterInModuleScopeStack = [System.Collections.Generic.Stack[string]]::new()
+# The module object, not its name: two loaded modules can share a name, and every other check
+# in Resolve-MockCallerScope compares the objects.
+$script:PesterInModuleScopeStack = [System.Collections.Generic.Stack[object]]::new()
 
 function Push-InModuleScopeModule {
-    param([string] $ModuleName)
-    $script:PesterInModuleScopeStack.Push($ModuleName)
+    param($Module)
+    $script:PesterInModuleScopeStack.Push($Module)
 }
 
 function Pop-InModuleScopeModule {
@@ -65,9 +67,10 @@ function Pop-InModuleScopeModule {
 }
 
 function Test-InModuleScopeModule {
-    # True when we are currently executing directly inside InModuleScope <ModuleName> { ... }.
-    param([string] $ModuleName)
-    return ($script:PesterInModuleScopeStack.Count -gt 0 -and $script:PesterInModuleScopeStack.Peek() -eq $ModuleName)
+    # True when we are currently executing directly inside InModuleScope <Module> { ... }.
+    param($Module)
+    if ($script:PesterInModuleScopeStack.Count -eq 0 -or $null -eq $Module) { return $false }
+    return [object]::ReferenceEquals($script:PesterInModuleScopeStack.Peek(), $Module)
 }
 
 function Get-CurrentTestOrBlockSessionState {
@@ -115,7 +118,7 @@ function Resolve-MockCallerScope {
     $bodySessionState = Get-CurrentTestOrBlockSessionState
     $bodyModule = if ($null -ne $bodySessionState) { $bodySessionState.Module } else { $null }
 
-    $intentional = (Test-InModuleScopeModule -ModuleName $callerModule.Name) -or
+    $intentional = (Test-InModuleScopeModule -Module $callerModule) -or
         ($null -ne $bodyModule -and $bodyModule -eq $callerModule)
 
     if ($intentional) {
