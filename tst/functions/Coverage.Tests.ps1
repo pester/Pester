@@ -595,6 +595,17 @@ InModuleScope -ModuleName Pester {
                 ')
             }
 
+            It 'Keeps a file that is not under the report root, instead of cutting or throwing (#3138)' {
+                # A covered file does not have to be under Run.RepoRoot: a repository in a deep
+                # worktree folder can cover a file under /tmp. The name was cut by length, which threw
+                # when the root was the longer of the two and cut into the path when it was not a
+                # prefix. JaCoCo leaves such a path alone and so does this now.
+                $unrelatedRoot = Join-Path $root ('deeper' * 20)
+                [String]$xml = Get-CoberturaReportXml -TotalMilliseconds 10000 -CoverageReport $coverageReport -ReportRoot $unrelatedRoot
+                $expected = (Join-Path $root 'TestScript.ps1').Replace('\', '/')
+                $xml | Should-BeLikeString "*$expected*"
+            }
+
             It 'JaCoCo returns empty string when there are 0 analyzed commands' {
                 $coverageReport = [PSCustomObject] @{ NumberOfCommandsAnalyzed = 0 }
                 [String]$jaCoCoReportXml = Get-JaCoCoReportXml -CommandCoverage @{} -TotalMilliseconds 10000 -CoverageReport $coverageReport -ReportRoot $TestDrive
