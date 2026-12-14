@@ -6,6 +6,15 @@ parameters:
     type: boolean
     default: false
 
+  # release.ps1 attempts every feed and throws at the end naming the ones that failed, so a release
+  # that half succeeded is red and says why. Turn this on for a run that is only topping up a feed
+  # the first run missed: the feeds that already have the version answer 409, which is a failure by
+  # design, and this keeps that from marking the whole run as failed. Leave it off for a release.
+  - name: continueOnPublishError
+    displayName: Do not fail the run when a feed rejects the package
+    type: boolean
+    default: false
+
 variables:
   - group: signing
   - group: publishing
@@ -20,6 +29,7 @@ jobs:
     steps:
       - task: AzureCLI@2
         displayName: Publish
+        continueOnError: ${{ parameters.continueOnPublishError }}
         inputs:
           azureSubscription: CodeSigner
           scriptType: ps
