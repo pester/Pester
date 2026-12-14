@@ -3201,6 +3201,8 @@ function New-BlockContainerObject {
 
 function Invoke-File {
     [CmdletBinding()]
+    # $PSScriptRoot and $PSCommandPath are assigned on purpose below, see the comment there (#3130).
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidAssignmentToAutomaticVariable', '', Justification = 'The dot-sourced file has to see its own folder, not the wrapper�s')]
     param(
         [Parameter(Mandatory = $true)]
         [String]
@@ -3222,6 +3224,16 @@ function Invoke-File {
         foreach ($private:setupFile in $private:setupFiles) {
             . $private:setupFile
         }
+
+        # Windows PowerShell binds an advanced script's parameter defaults before it sets
+        # $PSScriptRoot and $PSCommandPath for the dot-sourced file, so a default such as
+        # "$PSScriptRoot\data.ps1" reads this wrapper's values, which point at Pester's own module
+        # folder. Set them to the file before dot-sourcing it. $Path is a PSPath, e.g.
+        # 'Microsoft.PowerShell.Core\FileSystem::C:\x\a.Tests.ps1', so resolve it to the plain
+        # path first, which is what PowerShell sets both to for the file itself.
+        $private:resolvedPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($private:p)
+        $PSCommandPath = $private:resolvedPath
+        $PSScriptRoot = [System.IO.Path]::GetDirectoryName($private:resolvedPath)
         . $private:p @d
     }
 

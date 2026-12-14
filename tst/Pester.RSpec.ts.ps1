@@ -1360,6 +1360,42 @@ i -PassThru:$PassThru {
             }
         }
 
+        t "A `$PSScriptRoot based parameter default sees the test file's folder (#3130)" {
+            try {
+                # [CmdletBinding()] makes the file an advanced script, and Windows PowerShell binds
+                # an advanced script's parameter defaults before it sets $PSScriptRoot for the
+                # dot-sourced file. The default used to resolve against Pester's own module folder.
+                $tmp = "$([IO.Path]::GetTempPath())/$([Guid]::NewGuid())"
+                $null = New-Item $tmp -Force -ItemType Container
+                $file = "$tmp/file1.Tests.ps1"
+                @'
+[CmdletBinding()]
+param (
+    [string] $DefaultPath = "$PSScriptRoot/data.ps1"
+)
+
+if ($DefaultPath -ne "$PSScriptRoot/data.ps1") {
+    throw "Expected the default to be '$PSScriptRoot/data.ps1', but it is '$DefaultPath'"
+}
+
+Describe "d1" {
+    It "t1" {
+        $true | Should -Be $true
+    }
+}
+'@ | Set-Content -Path $file
+
+                $r = Invoke-Pester -Path $file -PassThru
+                $r.Containers[0].Result | Verify-Equal "Passed"
+                $r.Containers[0].Blocks[0].Tests[0].Result | Verify-Equal "Passed"
+            }
+            finally {
+                if ($null -ne $tmp -and (Test-Path $tmp)) {
+                    Remove-Item $tmp -Force -Recurse
+                }
+            }
+        }
+
         t "Default values are available in all root-level blocks" {
             try {
                 $sb = {
