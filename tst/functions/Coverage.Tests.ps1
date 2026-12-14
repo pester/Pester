@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe 'Code Coverage Analysis' {
         BeforeAll {
             function Clear-WhiteSpace ($Text) {

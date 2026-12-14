@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Get-StringNotEqualDefaultFailureMessage" {
         It "returns correct default message" {
             $expected = "Expected the strings to be different but they were the same 'abc'."

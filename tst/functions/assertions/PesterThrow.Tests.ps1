@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
 
     Describe "Should -Throw" {
         Context "Basic functionality" {

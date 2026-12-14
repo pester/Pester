@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Should -FileContentMatchMultilineExactly" {
         Context "when testing file contents" {
             BeforeAll {

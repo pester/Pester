@@ -1402,7 +1402,7 @@ Describe 'Dot Source Test' {
 
 Describe 'Mocking Cmdlets with dynamic parameters' {
 
-    if ((InPesterModuleScope { GetPesterOs }) -ne 'Windows') {
+    if ((InModuleScope -ModuleName Pester { GetPesterOs }) -ne 'Windows') {
         BeforeAll {
             $mockWith = { if (-not $Hidden) {
                     throw 'Hidden variable not found, or set to false!'
@@ -1435,7 +1435,7 @@ Describe 'Mocking Cmdlets with typed provider dynamic parameters' {
     # and those only exist on Windows. Mocking Copy-Item used to drop them, so calling the mock with
     # -ToSession / -FromSession failed with "A parameter cannot be found that matches parameter name".
     # https://github.com/pester/Pester/issues/1137
-    if ((InPesterModuleScope { GetPesterOs }) -eq 'Windows') {
+    if ((InModuleScope -ModuleName Pester { GetPesterOs }) -eq 'Windows') {
         BeforeAll {
             Mock Copy-Item { 'mocked' }
         }
@@ -1878,7 +1878,7 @@ Describe 'Mocking functions with dynamic parameters' {
 
 Describe 'Mocking Cmdlets with dynamic parameters in a module' {
     BeforeAll {
-        if ((InPesterModuleScope { GetPesterOs }) -ne 'Windows') {
+        if ((InModuleScope -ModuleName Pester { GetPesterOs }) -ne 'Windows') {
             New-Module -Name TestModule {
                 function PublicFunction {
                     Get-ChildItem -Path \ -Hidden
@@ -1916,7 +1916,7 @@ Describe 'Mocking Cmdlets with dynamic parameters in a module' {
 
 Describe 'DynamicParam blocks in other scopes' {
     BeforeAll {
-        if ((InPesterModuleScope { GetPesterOs }) -ne 'Windows') {
+        if ((InModuleScope -ModuleName Pester { GetPesterOs }) -ne 'Windows') {
             New-Module -Name TestModule1 {
                 $script:DoDynamicParam = $true
 
@@ -1931,7 +1931,7 @@ Describe 'DynamicParam blocks in other scopes' {
                             $params = $PSBoundParameters.GetType().GetConstructor($flags, $null, @(), $null).Invoke(@())
 
                             $params['Path'] = [string[]]'/'
-                            $gmdp = InPesterModuleScope { Get-Command Get-MockDynamicParameter }
+                            $gmdp = InModuleScope -ModuleName Pester { Get-Command Get-MockDynamicParameter }
                             & $gmdp -CmdletName Get-ChildItem -Parameters $params
                         }
                     }
@@ -1984,7 +1984,7 @@ Describe 'DynamicParam blocks in other scopes' {
                             }
 
                             $params['Path'] = [string[]]'Cert:\'
-                            $gmdp = InPesterModuleScope { Get-Command Get-MockDynamicParameter }
+                            $gmdp = InModuleScope -ModuleName Pester { Get-Command Get-MockDynamicParameter }
                             & $gmdp -CmdletName Get-ChildItem -Parameters $params
                         }
                     }
@@ -2577,7 +2577,7 @@ Describe "Restoring original commands when mock scopes exit" {
 }
 
 Describe "Mocking functions with conflicting parameters" {
-    InPesterModuleScope {
+    InModuleScope -ModuleName Pester {
         Context "Faked conflicting parameter" {
             BeforeAll {
                 Mock Get-ConflictingParameterNames { @("ParamToAvoid") }
@@ -2699,7 +2699,7 @@ if ($PSVersionTable.PSVersion.Major -ge 3) {
 }
 
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe 'Alias for external commands' {
         Context 'Without extensions' {
             $case = @(

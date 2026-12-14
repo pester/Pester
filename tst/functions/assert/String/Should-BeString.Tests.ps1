@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Test-StringEqual" {
         Context "Type matching" {
             It "Returns false for non-string" {

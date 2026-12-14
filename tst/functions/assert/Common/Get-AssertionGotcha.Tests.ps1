@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Get-AssertionGotcha" {
         # Get-AssertionGotcha is the single home for the "you piped the wrong shape into me" hints.
         # It is only ever called from an assertion's failure branch and never changes pass/fail. These

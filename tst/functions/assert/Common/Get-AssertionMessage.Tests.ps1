@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Get-AssertionMessage" {
         It "returns correct message when no tokens are provided" {
             $expected = "Static failure message."

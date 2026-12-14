@@ -65,7 +65,7 @@ Describe "Testing module help" -Tag 'Help' -ForEach @{ exportedFunctions = $expo
     Context 'Should operators' {
         # Parameter help for Should -OperatorName .. . This is set using Set-ShouldOperatorHelpMessage
         It 'All built-in operators have parameter help' {
-            $operatorParams = InPesterModuleScope {
+            $operatorParams = InModuleScope -ModuleName Pester {
                 $operators = $script:AssertionOperators.Keys
                 (Get-AssertionDynamicParams).Values | Where-Object name -in $operators
             }

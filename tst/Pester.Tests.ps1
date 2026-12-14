@@ -47,7 +47,7 @@ Describe 'Clean treatment of the $error variable' {
     }
 }
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe 'SafeCommands table' {
         BeforeAll {
             $path = $ExecutionContext.SessionState.Module.ModuleBase
@@ -112,7 +112,7 @@ Describe 'Module packaging' {
     }
 }
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe 'Find-File' {
         BeforeAll {
             New-Item -ItemType File 'TestDrive:\SomeFile.ps1'
