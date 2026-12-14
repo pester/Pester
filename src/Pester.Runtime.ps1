@@ -3226,10 +3226,12 @@ function Invoke-File {
         # Windows PowerShell binds an advanced script's parameter defaults before it sets
         # $PSScriptRoot and $PSCommandPath for the dot-sourced file, so a default such as
         # "$PSScriptRoot\data.ps1" reads this wrapper's values, which point at Pester's own module
-        # folder. Set them to the file before dot-sourcing it, so the defaults see the file's
-        # folder. PowerShell sets both again for the file itself, to the same values.
-        $PSCommandPath = $private:p
-        $PSScriptRoot = [System.IO.Path]::GetDirectoryName($private:p)
+        # folder. Set them to the file before dot-sourcing it. $Path is a PSPath, e.g.
+        # 'Microsoft.PowerShell.Core\FileSystem::C:\x\a.Tests.ps1', so resolve it to the plain
+        # path first, which is what PowerShell sets both to for the file itself.
+        $private:resolvedPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($private:p)
+        $PSCommandPath = $private:resolvedPath
+        $PSScriptRoot = [System.IO.Path]::GetDirectoryName($private:resolvedPath)
         . $private:p @d
     }
 
