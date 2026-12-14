@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
 
     Describe "Should -BeNullOrEmpty" {
         It "should return true if null" {

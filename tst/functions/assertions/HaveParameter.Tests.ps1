@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
 
     # not using BeforeAll here, because it does not work in Pester itself
     $global:functionsBlock = {

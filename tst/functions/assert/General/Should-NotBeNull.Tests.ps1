@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Should-NotBeNull" {
         It "Given a value it passes" {
             1 | Should-NotBeNull

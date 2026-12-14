@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Should-ContainCollection" {
         It "Passes when collection of single item contains the expected item" {
             @(1) | Should-ContainCollection 1

@@ -10,18 +10,6 @@ Import-Module $PSScriptRoot/axiom/Axiom.psm1 -DisableNameChecking
 Get-Module TestHelpers | Remove-Module
 
 New-Module -Name TestHelpers -ScriptBlock {
-    function InPesterModuleScope {
-        [CmdletBinding()]
-        param (
-            [Parameter(Mandatory = $true)]
-            [scriptblock]
-            $ScriptBlock
-        )
-
-        $module = Get-Module -Name Pester -ErrorAction Stop
-        . $module $ScriptBlock
-    }
-
     function New-Dictionary ([hashtable]$Hashtable) {
         $d = [System.Collections.Generic.Dictionary[string, object]]::new()
         $Hashtable.GetEnumerator() | ForEach-Object { $d.Add($_.Key, $_.Value) }

@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     BeforeDiscovery {
         Add-Type -TypeDefinition 'namespace Assertions.TestType {
             public class Person2 {

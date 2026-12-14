@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Ensure-ExpectedIsNotCollection" {
         It "Given a collection it throws ArgumentException" {
             $err = { Ensure-ExpectedIsNotCollection -InputObject @() } | Verify-Throw
