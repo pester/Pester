@@ -268,7 +268,10 @@ InPesterModuleScope {
             $line.Count | Verify-Equal 1
             $line[0] | Verify-Like "*does not have: @('Age')*"
             # Before the fix the formatted property object carried the value 31 along with the name.
-            ($line[0] -notlike '*31*') | Verify-True
+            # Only the part after 'does not have:' is checked, because the line starts with the path
+            # to Pester.dll and a checkout folder that has '31' in its name would fail this.
+            $names = $line[0] -replace '^.*does not have:'
+            ($names -notlike '*31*') | Verify-True
         }
 
         It "Fails fast on a FileInfo, instead of walking the filesystem object graph" {
