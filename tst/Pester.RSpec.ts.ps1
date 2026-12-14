@@ -2317,6 +2317,105 @@ i -PassThru:$PassThru {
             finally { $env:PESTER_TEMPLATE_PROBE = $null }
         }
 
+        t "a template qualified by something that is neither a scope nor a drive stays as it was written (#3120)" {
+            # '<w:p>' became $null and '</w:p>' failed the test with a CommandNotFoundException for
+            # '$/w:p', so an XML tag in a name could not be written without escaping it.
+            $sb = {
+                Describe 'd <w:p></w:p>' {
+                    It 'i <w:p>text</w:p>' { 1 | Should -Be 1 }
+                    # Only the tag is kept, the other templates in the name still expand.
+                    It 'i <w:p><_></w:p>' -ForEach 1 { }
+                    It 'i <w:p w:val="1"/>' { }
+                }
+            }
+
+            $container = New-PesterContainer -ScriptBlock $sb
+            $r = Invoke-Pester -Container $container -PassThru
+            $r.Containers[0].Blocks[0].ExpandedName | Verify-Equal 'd <w:p></w:p>'
+            $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'i <w:p>text</w:p>'
+            $r.Containers[0].Blocks[0].Tests[0].Result | Verify-Equal 'Passed'
+            $r.Containers[0].Blocks[0].Tests[1].ExpandedName | Verify-Equal 'i <w:p>1</w:p>'
+            $r.Containers[0].Blocks[0].Tests[2].ExpandedName | Verify-Equal 'i <w:p w:val="1"/>'
+            $r.FailedCount | Verify-Equal 0
+        }
+
+        t "a skipped test keeps a template qualified by something that is neither a scope nor a drive as it was written (#3120)" {
+            # A skipped test expands its name without running it, and only when it has data.
+            $sb = {
+                Describe 'd' {
+                    It 'skip <w:p> <_>' -Skip -ForEach 1 { }
+                    It 'skip </w:p> <_>' -Skip -ForEach 1 { }
+                }
+            }
+
+            $container = New-PesterContainer -ScriptBlock $sb
+            $r = Invoke-Pester -Container $container -PassThru
+            $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'skip <w:p> 1'
+            $r.Containers[0].Blocks[0].Tests[1].ExpandedName | Verify-Equal 'skip </w:p> 1'
+        }
+
+        t "a template qualified by a scope is still evaluated, there is no drive named global (#3120)" {
+            $global:PesterTemplateProbe3120 = 41
+            try {
+                $sb = {
+                    Describe 'd' {
+                        It 'i <global:PesterTemplateProbe3120 + 1> <GLOBAL:PesterTemplateProbe3120>' { }
+                        It 'skip <global:PesterTemplateProbe3120 + 1> <_>' -Skip -ForEach 1 { }
+                    }
+                }
+
+                $container = New-PesterContainer -ScriptBlock $sb
+                $r = Invoke-Pester -Container $container -PassThru
+                $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'i 42 41'
+                $r.Containers[0].Blocks[0].Tests[1].ExpandedName | Verify-Equal 'skip 42 1'
+            }
+            finally { Remove-Variable -Name PesterTemplateProbe3120 -Scope Global }
+        }
+
+        t "a template qualified by a drive that exists is still evaluated (#3120)" {
+            $root = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType Directory -Path $root
+            try {
+                Set-Content -LiteralPath (Join-Path $root 'p') -Value 'from the drive'
+                $sb = {
+                    param ($Root)
+                    BeforeAll { $null = New-PSDrive -Name pw3120 -PSProvider FileSystem -Root $Root }
+                    Describe 'd <pw3120:p>' {
+                        It 'i <pw3120:p> <PW3120:p>' { }
+                        It 'skip <pw3120:p> <_>' -Skip -ForEach 1 { }
+                        # '$/pw3120:p' is a command name, it never read the drive.
+                        It 'i </pw3120:p>' { }
+                    }
+                }
+
+                $container = New-PesterContainer -ScriptBlock $sb -Data @{ Root = $root }
+                $r = Invoke-Pester -Container $container -PassThru
+                $r.Containers[0].Blocks[0].ExpandedName | Verify-Equal 'd from the drive'
+                $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'i from the drive from the drive'
+                $r.Containers[0].Blocks[0].Tests[1].ExpandedName | Verify-Equal 'skip from the drive 1'
+                $r.Containers[0].Blocks[0].Tests[2].ExpandedName | Verify-Equal 'i </pw3120:p>'
+                $r.FailedCount | Verify-Equal 0
+            }
+            finally {
+                Remove-Item -LiteralPath $root -Recurse -Force
+            }
+        }
+
+        t "a template that reads a static member is still evaluated, '::' does not qualify it (#3120)" {
+            $sb = {
+                Describe 'd <_::MaxValue>' -ForEach ([int]) {
+                    It 'i <_::MaxValue>' -ForEach ([int]) { }
+                    It 'skip <_::MaxValue>' -Skip -ForEach ([int]) { }
+                }
+            }
+
+            $container = New-PesterContainer -ScriptBlock $sb
+            $r = Invoke-Pester -Container $container -PassThru
+            $r.Containers[0].Blocks[0].ExpandedName | Verify-Equal 'd 2147483647'
+            $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'i 2147483647'
+            $r.Containers[0].Blocks[0].Tests[1].ExpandedName | Verify-Equal 'skip 2147483647'
+        }
+
         t "a skipped test keeps a template whose variable does not exist as it was written (#3048)" {
             $sb = {
                 Describe 'd' {
