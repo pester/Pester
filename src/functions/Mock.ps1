@@ -827,7 +827,7 @@ function Resolve-Command {
     }
     elseif ($ModuleName) {
         if ($PesterPreference.Debug.WriteDebugMessages.Value) {
-            Write-PesterDebugMessage -Scope Mock "ModuleName was specified searching for the command in module $ModuleName."
+            Write-PesterDebugMessage -Scope Mock "Searching for the command in module $ModuleName."
         }
 
         if ($null -ne $callerSessionState.Module -and $callerSessionState.Module.Name -eq $ModuleName) {

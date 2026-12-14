@@ -311,6 +311,12 @@ function Mock {
     if (-not $isGlobalMock -and -not $PSBoundParameters.ContainsKey('ModuleName') -and $null -ne $SessionState.Module) {
         # use the caller module name as ModuleName, so calling the mock in InModuleScope uses the ModuleName as target module
         $ModuleName = $SessionState.Module.Name
+        if ($PesterPreference.Debug.WriteDebugMessages.Value) {
+            # Say that this was inferred. The message further down used to read "ModuleName was
+            # specified" either way, which told whoever read it that Pester had been given a module
+            # it was never given (#2025).
+            Write-PesterDebugMessage -Scope Mock -Message "ModuleName was not specified, the call comes from module $ModuleName, so the mock targets that module. Pass -ModuleName to choose a different one."
+        }
     }
 
     if ($PesterPreference.Debug.WriteDebugMessages.Value) {
