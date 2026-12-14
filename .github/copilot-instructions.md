@@ -132,3 +132,29 @@ The steps, in order, so they are not reconstructed from the git history each tim
    releases, so there is no changelog step. Generated documentation, such as the command reference
    and the configuration tables, is regenerated in its own pull request after the release, never
    bundled with the notes.
+6. **The migration skills are synced downstream after a stable release.** `skills/` in this
+   repository is the canonical copy (see "Skills" below). After a stable release, open one pull
+   request per downstream repository carrying everything the skills gained since the previous
+   release, and say which Pester version the copy mirrors. Today that is
+   [github/awesome-copilot](https://github.com/github/awesome-copilot), under its own `skills/`
+   path, where the folders are a straight copy. One sync per release, not one per change: the
+   downstream repositories are mirrors, and a reviewer there should see one coherent update rather
+   than a stream of edits. A correction that makes the skill wrong in the meantime, rather than
+   merely incomplete, is the exception and goes downstream when it is made.
+
+## Skills
+
+`skills/` holds the agent skills this project owns, as plain Markdown: a `SKILL.md` with the
+`name` and `description` front matter, and the long material in `references/`.
+
+- `skills/pester-migration` migrates a suite from one major version to the next, v3 to v4, v4 to
+  v5 and v5 to v6, and carries the verification method that proves a migration did not lose tests.
+- `skills/pester-should-migration` maps the classic `Should -Be` assertions to the `Should-Be`
+  family.
+
+Read `skills/pester-migration/SKILL.md` before answering a question about upgrading a suite, or
+before editing somebody's `*.Tests.ps1` files to run on a newer Pester. The references are
+symptom-driven: match the error to the section rather than reading all of them.
+
+Keep each claim in these files tied to something measured, and say where it was measured. They are
+copied into other repositories, where nobody can check them against this source tree.
