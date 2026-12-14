@@ -1,5 +1,6 @@
 ﻿function Get-StringNotEqualDefaultFailureMessage ([String]$Expected, $Actual) {
-    "Expected the strings to be different but they were the same '$Expected'."
+    # Escape control characters, so that a raw ESC in the value can't change the terminal's state.
+    "Expected the strings to be different but they were the same '$(Expand-SpecialCharacters -InputObject $Expected)'."
 }
 
 function Should-NotBeString {
@@ -8,7 +9,7 @@ function Should-NotBeString {
     Asserts that the actual value is not equal to the expected value.
 
     .DESCRIPTION
-    The `Should-NotBeString` assertion compares the actual value to the expected value using the `-ne` operator. The `-ne` operator is case-insensitive by default, but you can make it case-sensitive by using the `-CaseSensitive` switch.
+    The `Should-NotBeString` assertion compares the actual value to the expected value character by character (an ordinal comparison), so control characters such as ESC are compared too. The comparison is case-insensitive by default, but you can make it case-sensitive by using the `-CaseSensitive` switch.
 
     .PARAMETER Expected
     The expected value.
