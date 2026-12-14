@@ -15,9 +15,13 @@
   Write the pass from the PRs merged since the last release. Their descriptions carry the
   reasoning, so this is not reconstructing anything from raw commit messages.
 
-  The file is copied into the GitHub release body as it is, HTML comments do not render.
-  When the stable release ships it is copied one last time, and the branding pull request
-  for the next version is what empties it.
+  The file is copied into the GitHub release body from the heading down. This comment stays
+  behind. It does not render on the release page, but it is still in the body, where the API,
+  the edit view and the notification email show it, and 6.2.0 and 6.3.0 shipped with it before
+  anyone noticed.
+
+  When the stable release ships the notes are copied one last time, and the branding pull
+  request for the next version is what empties the file.
 
   Do not hand-wrap the prose. GitHub renders a release body with hard line breaks, so every
   wrap point in a paragraph shows up as a line break in the release. One line per paragraph

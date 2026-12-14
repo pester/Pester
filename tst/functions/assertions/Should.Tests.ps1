@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
 
     Describe -Tag "Acceptance" "Should" {
         It "can use the Be assertion" {

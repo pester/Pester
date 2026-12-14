@@ -1,6 +1,6 @@
 Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Should-NotContainCollection" {
         It "Fails when collection of single item contains the expected item" {
             $err = { @(1) | Should-NotContainCollection 1 } | Verify-AssertionFailed

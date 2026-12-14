@@ -123,7 +123,10 @@ The steps, in order, so they are not reconstructed from the git history each tim
    version from `src/Pester.psd1`, not from the tag, and pushes to the PowerShell Gallery, NuGet
    and Chocolatey. Publishing the GitHub release only creates the tag.
 5. **The notes become the release body, and the file is cleared when the next version is
-   branded.** `docs/NEXT-RELEASE.md` stays as it is after the release, and the branding pull
+   branded.** Copy `docs/NEXT-RELEASE.md` from its `# Pester X.Y.Z` heading down, and leave the
+   HTML comment at the top of the file behind. The comment does not render on the release page,
+   but it is still in the body, where the API, the edit view and the notification email show it.
+   `docs/NEXT-RELEASE.md` stays as it is after the release, and the branding pull
    request for the next version is what clears it and starts the next line's notes.
    `docs/CHANGELOG.md` is frozen at 5.x and says that newer releases are tracked only in GitHub
    releases, so there is no changelog step. Generated documentation, such as the command reference

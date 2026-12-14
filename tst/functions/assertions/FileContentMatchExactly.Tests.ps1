@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
 
     Describe "Should -FileContentMatchExactly" {
         Context "when testing file contents" {

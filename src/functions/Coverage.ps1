@@ -201,7 +201,11 @@ function Resolve-CoverageInfo {
 
     try {
         $resolvedPaths = foreach ($path in $paths) {
-            & $SafeCommands['Resolve-Path'] -Path $path -ErrorAction Stop
+            $matchingPaths = @(& $SafeCommands['Resolve-Path'] -Path $path -ErrorAction Stop)
+            if ($matchingPaths.Count -eq 0) {
+                & $SafeCommands['Write-Warning'] "CodeCoverage path '$path' matched no paths and will be ignored."
+            }
+            $matchingPaths
         }
     }
     catch {
@@ -231,6 +235,13 @@ function Get-CodeCoverageFilePaths {
     )
 
     $testsPattern = "*$($PesterPreference.Run.TestExtension.Value)"
+
+    # Resolve-Path returns no output for a wildcard with no matches when its
+    # parent exists. There is nothing to enumerate in that case, and passing
+    # an empty LiteralPath collection to Get-ChildItem binds null instead.
+    if (-not $Paths) {
+        return
+    }
 
     [string[]] $filteredFiles = @(foreach ($file in (& $SafeCommands['Get-ChildItem'] -LiteralPath $Paths -File -Recurse:$RecursePaths)) {
             if (('.ps1', '.psm1') -contains $file.Extension -and ($IncludeTests -or $file.Name -notlike $testsPattern)) {
@@ -807,6 +818,10 @@ function Get-JaCoCoReportXml {
             $file = $command.File
             $function = $command.Function
             if (!$function) { $function = '<script>' }
+            elseif ($command.Class) {
+                # Methods of different classes in one file can share a name (e.g. ToString), so name them by their class.
+                $function = "$($command.Class).$function"
+            }
             $line = $command.StartLine.ToString()
 
             $missed = if ($command.Breakpoint.HitCount) { 0 } else { 1 }
@@ -1017,6 +1032,11 @@ function Get-CoberturaReportXml {
             continue
         }
 
+        if ($command.Class) {
+            # Methods of different classes in one file can share a name (e.g. ToString), so name them by their class.
+            $method = "$($command.Class).$method"
+        }
+
         if (!$packages[$package].Classes[$class].Methods[$method]) {
             $packages[$package].Classes[$class].Methods[$method] = @{}
         }
@@ -1055,7 +1075,13 @@ function Get-CoberturaReportXml {
             $coveredLines = foreach ($line in $lines) { if (0 -lt $line.attributes.hits) { $line } }
 
             $lineRate = Get-LineRate -CoveredLines $coveredLines.Length -TotalLines $lines.Length
-            $filename = $classGroup.Name.Substring($ReportRoot.Length).Replace('\', '/').TrimStart('/')
+            # Get-RelativePath rather than Substring: a covered file does not have to be under the
+            # report root, and cutting $ReportRoot.Length characters off the front threw when the root
+            # was the longer of the two, and cut into the name when it was not a prefix (#3138). This
+            # is what the JaCoCo report already does, and it leaves a path that does not match alone.
+            # TrimStart goes with it: it was there to drop the separator Substring left behind, and on
+            # a path that is not under the root it turned an absolute path into a relative one.
+            $filename = (Get-RelativePath -Path $classGroup.Name -RelativeTo $ReportRoot).Replace('\', '/')
 
             $class = [ordered]@{
                 name         = 'class'
@@ -1079,7 +1105,8 @@ function Get-CoberturaReportXml {
         $totalLines = ($classes.totalLines | & $SafeCommands["Measure-Object"] -Sum).Sum
         $coveredLines = ($classes.coveredLines | & $SafeCommands["Measure-Object"] -Sum).Sum
         $lineRate = Get-LineRate -CoveredLines $coveredLines -TotalLines $totalLines
-        $packageName = $packageGroup.Name.Substring($ReportRoot.Length).Replace('\', '/').TrimStart('/')
+        # Same as the file name above (#3138).
+        $packageName = (Get-RelativePath -Path $packageGroup.Name -RelativeTo $ReportRoot).Replace('\', '/')
 
         $package = [ordered]@{
             name         = 'package'

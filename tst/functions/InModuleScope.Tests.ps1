@@ -71,7 +71,7 @@ Describe 'Get-CompatibleModule' {
 
     Context 'when module name matches imported script module' {
         It 'should return a single ModuleInfo object' {
-            $moduleInfo = InPesterModuleScope { Get-CompatibleModule -ModuleName Pester }
+            $moduleInfo = InModuleScope -ModuleName Pester { Get-CompatibleModule -ModuleName Pester }
             $moduleInfo | Should-NotBeNull
             @($moduleInfo).Count | Should-Be 1
             $moduleInfo.Name | Should-BeString 'Pester'
@@ -93,7 +93,7 @@ Describe 'Get-CompatibleModule' {
         }
 
         It 'should return a single ModuleInfo object' {
-            $moduleInfo = InPesterModuleScope { Get-CompatibleModule -ModuleName testManifestModule }
+            $moduleInfo = InModuleScope -ModuleName Pester { Get-CompatibleModule -ModuleName testManifestModule }
             $moduleInfo | Should-NotBeNull
             @($moduleInfo).Count | Should-Be 1
             $moduleInfo.Name | Should-BeString 'testManifestModule'
@@ -103,7 +103,7 @@ Describe 'Get-CompatibleModule' {
 
     Context 'when module name does not resolve to imported module' {
         It "should throw an exception" {
-            $sb = { InPesterModuleScope { Get-CompatibleModule -ModuleName MyNonExistentModule } }
+            $sb = { InModuleScope -ModuleName Pester { Get-CompatibleModule -ModuleName MyNonExistentModule } }
             $sb | Should-Throw -ExceptionMessage "No modules named 'MyNonExistentModule' are currently loaded."
         }
     }
@@ -120,7 +120,7 @@ Describe 'Get-CompatibleModule' {
         }
 
         It "should throw an exception" {
-            $sb = { InPesterModuleScope { Get-CompatibleModule -ModuleName MyDuplicateModule } }
+            $sb = { InModuleScope -ModuleName Pester { Get-CompatibleModule -ModuleName MyDuplicateModule } }
             $sb | Should-Throw -ExceptionMessage "Multiple script or manifest modules named 'MyDuplicateModule' are currently loaded. Make sure to remove any extra copies of the module from your session before testing."
         }
     }
@@ -141,7 +141,7 @@ Describe 'Get-CompatibleModule' {
         }
 
         It 'should return the nested module via forward-slash delimiter' {
-            $moduleInfo = InPesterModuleScope { Get-CompatibleModule -ModuleName 'RootWithNestedModule/NestedModule' }
+            $moduleInfo = InModuleScope -ModuleName Pester { Get-CompatibleModule -ModuleName 'RootWithNestedModule/NestedModule' }
             $moduleInfo | Should-NotBeNull
             @($moduleInfo).Count | Should-Be 1
             $moduleInfo.Name | Should-BeString 'NestedModule'
@@ -149,7 +149,7 @@ Describe 'Get-CompatibleModule' {
         }
 
         It 'should return the nested module via backslash delimiter' {
-            $moduleInfo = InPesterModuleScope { Get-CompatibleModule -ModuleName 'RootWithNestedModule\NestedModule' }
+            $moduleInfo = InModuleScope -ModuleName Pester { Get-CompatibleModule -ModuleName 'RootWithNestedModule\NestedModule' }
             $moduleInfo | Should-NotBeNull
             @($moduleInfo).Count | Should-Be 1
             $moduleInfo.Name | Should-BeString 'NestedModule'
@@ -170,12 +170,12 @@ Describe 'Get-CompatibleModule' {
         }
 
         It 'should throw when root module is not loaded' {
-            $sb = { InPesterModuleScope { Get-CompatibleModule -ModuleName 'NonExistentRoot/NestedModule' } }
+            $sb = { InModuleScope -ModuleName Pester { Get-CompatibleModule -ModuleName 'NonExistentRoot/NestedModule' } }
             $sb | Should-Throw -ExceptionMessage "No modules named 'NonExistentRoot' are currently loaded."
         }
 
         It 'should throw with available names when nested module is not found in root' {
-            $sb = { InPesterModuleScope { Get-CompatibleModule -ModuleName 'RootWithNestedModule/NoSuchNested' } }
+            $sb = { InModuleScope -ModuleName Pester { Get-CompatibleModule -ModuleName 'RootWithNestedModule/NoSuchNested' } }
             $sb | Should-Throw -ExceptionMessage "No nested module named 'NoSuchNested' was found under 'RootWithNestedModule'*"
         }
     }
@@ -202,14 +202,14 @@ Describe 'Get-CompatibleModule' {
         }
 
         It 'should resolve the leaf module via forward-slash deep path' {
-            $moduleInfo = InPesterModuleScope { Get-CompatibleModule -ModuleName 'DeepRootModule/DeepMidModule/DeepLeafModule' }
+            $moduleInfo = InModuleScope -ModuleName Pester { Get-CompatibleModule -ModuleName 'DeepRootModule/DeepMidModule/DeepLeafModule' }
             $moduleInfo | Should-NotBeNull
             $moduleInfo.Name | Should-BeString 'DeepLeafModule'
             $moduleInfo.ModuleType | Should-Be 'Script'
         }
 
         It 'should resolve the leaf module via mixed slash and backslash deep path' {
-            $moduleInfo = InPesterModuleScope { Get-CompatibleModule -ModuleName 'DeepRootModule\DeepMidModule/DeepLeafModule' }
+            $moduleInfo = InModuleScope -ModuleName Pester { Get-CompatibleModule -ModuleName 'DeepRootModule\DeepMidModule/DeepLeafModule' }
             $moduleInfo | Should-NotBeNull
             $moduleInfo.Name | Should-BeString 'DeepLeafModule'
             $moduleInfo.ModuleType | Should-Be 'Script'
@@ -229,7 +229,7 @@ Describe 'Get-CompatibleModule' {
         }
 
         It 'should throw with available names when a deeper nested segment is not found' {
-            $sb = { InPesterModuleScope { Get-CompatibleModule -ModuleName 'DeepRootModule/DeepMidModule/NoSuchLeaf' } }
+            $sb = { InModuleScope -ModuleName Pester { Get-CompatibleModule -ModuleName 'DeepRootModule/DeepMidModule/NoSuchLeaf' } }
             $sb | Should-Throw -ExceptionMessage "No nested module named 'NoSuchLeaf' was found under 'DeepRootModule/DeepMidModule'*"
         }
     }

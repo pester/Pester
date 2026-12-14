@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
 
     Describe "Should -Be" {
         It "returns true if the 2 arguments are equal" {
@@ -223,7 +223,7 @@ InPesterModuleScope {
     }
 }
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Should -BeExactly" {
         It "passes if letter case matches" {
             'a' | Should -BeExactly 'a'
@@ -263,7 +263,7 @@ InPesterModuleScope {
     }
 }
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Format-AsExcerpt" {
         BeforeAll {
             $excerptMarker = "..."

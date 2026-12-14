@@ -270,7 +270,7 @@ Describe "General try catch behavior" {
     }
 }
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Get-ErrorObject" {
         It 'Unwraps error from invoke with context' {
             $ErrorActionPreference = 'stop'
