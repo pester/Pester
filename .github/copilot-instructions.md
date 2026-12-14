@@ -44,6 +44,27 @@ Pester is written in PowerShell and C#. Build from the repository root:
 > If the assemblies changed and a previous version is already loaded in the session,
 > start a new PowerShell session before re-importing the module.
 
+## Source layout
+
+The module is written as many files in `src/` and shipped as one merged `bin/Pester.psm1`. The
+`How the source is organized` section in `CONTRIBUTING.md` says how and why. What matters when you
+add or move a file:
+
+- **There are no `Public` and `Private` folders, and a file is not one function.** The public
+  surface is `FunctionsToExport` in `src/Pester.psd1`, written by hand and grouped by topic. A
+  newly exported function goes in that list.
+- **The order of the files in the `$script` list in `build.ps1` matters.** Some source files run
+  code at the top level and not only define functions, so they are merged after the files they
+  use. A file that only defines functions needs no entry, because `src/functions/*` is picked up
+  by folder.
+- **A file that is dot-sourced on its own declares its prerequisites in a `# PESTER_BUILD` block.**
+  `src/Pester.Runtime.ps1` and `src/Format.ps1` do, which is how the P tests load the runtime
+  without importing the whole module. Keep the block current when you add a dependency on another
+  file.
+
+Do not propose moving `src/` into `Public` and `Private` folders, or splitting the files to one
+function each. The layout is deliberate and `CONTRIBUTING.md` says why.
+
 ## Testing
 
 Use `test.ps1`, which runs a build and imports required helpers before starting:

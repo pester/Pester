@@ -49,6 +49,36 @@ To get more information for the parameters that can be used, run the following:
 Get-Help ./build.ps1 -Detailed
 ```
 
+## How the source is organized
+
+The module is written as many files in `src/` and shipped as one. `build.ps1 -Inline` merges
+every source file into a single `bin/Pester.psm1`, and that merged file is what is published.
+The files in `src/` are grouped by what they do, for example `src/functions/assert/String/`
+or `src/functions/TestResults.NUnit3.ps1`. Some hold a single function, others hold a whole
+area of the code.
+
+There are no `Public` and `Private` folders. `FunctionsToExport` in `src/Pester.psd1` is
+written by hand and grouped by topic, so the public surface is defined there and not by the
+folder a file sits in.
+
+The order of the files matters, because some of them run code at the top level and not only
+define functions. The `$script` list in `build.ps1` names the files whose order matters and
+picks up the rest by folder, so a new file in `src/functions/` is merged without changing the
+list. `src/functions/Pester.SafeCommands.ps1` is named first, because it defines
+`$script:SafeCommands` and the top-level code in nearly every other file calls through it.
+`src/Main.ps1` defines `Add-ShouldOperator` and `src/Pester.State.ps1` defines
+`$script:AssertionOperators`, so both are named before the files in `src/functions/assertions/`,
+which call `Add-ShouldOperator` at the top level to register themselves. `src/Module.ps1` is
+last, because it exports the module members. Add a file to the list by name when it has to run
+at a particular point, and leave it to the folder when it only defines functions.
+
+A few files declare their own prerequisites in a `# PESTER_BUILD` block at the top, for example
+`src/Pester.Runtime.ps1` and `src/Format.ps1`. The block is left out when the module is built,
+and it runs when the file is dot-sourced on its own, which is how the P tests load the runtime
+without importing the whole module. Keep it current when you add a dependency on another file.
+The help for `build.ps1` describes this block and the opposite form, which runs only in the
+built module.
+
 ## Required Software
 
 Pester has a C# Solution which requires .NET Framework SDKs and Developer Packs in order to compile. The targeted frameworks can be found in `src\csharp\Pester\Pester.csproj`.
