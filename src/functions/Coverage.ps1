@@ -1066,7 +1066,13 @@ function Get-CoberturaReportXml {
             $coveredLines = foreach ($line in $lines) { if (0 -lt $line.attributes.hits) { $line } }
 
             $lineRate = Get-LineRate -CoveredLines $coveredLines.Length -TotalLines $lines.Length
-            $filename = $classGroup.Name.Substring($ReportRoot.Length).Replace('\', '/').TrimStart('/')
+            # Get-RelativePath rather than Substring: a covered file does not have to be under the
+            # report root, and cutting $ReportRoot.Length characters off the front threw when the root
+            # was the longer of the two, and cut into the name when it was not a prefix (#3138). This
+            # is what the JaCoCo report already does, and it leaves a path that does not match alone.
+            # TrimStart goes with it: it was there to drop the separator Substring left behind, and on
+            # a path that is not under the root it turned an absolute path into a relative one.
+            $filename = (Get-RelativePath -Path $classGroup.Name -RelativeTo $ReportRoot).Replace('\', '/')
 
             $class = [ordered]@{
                 name         = 'class'
@@ -1090,7 +1096,8 @@ function Get-CoberturaReportXml {
         $totalLines = ($classes.totalLines | & $SafeCommands["Measure-Object"] -Sum).Sum
         $coveredLines = ($classes.coveredLines | & $SafeCommands["Measure-Object"] -Sum).Sum
         $lineRate = Get-LineRate -CoveredLines $coveredLines -TotalLines $totalLines
-        $packageName = $packageGroup.Name.Substring($ReportRoot.Length).Replace('\', '/').TrimStart('/')
+        # Same as the file name above (#3138).
+        $packageName = (Get-RelativePath -Path $packageGroup.Name -RelativeTo $ReportRoot).Replace('\', '/')
 
         $package = [ordered]@{
             name         = 'package'
