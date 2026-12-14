@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
 
     Describe "Should -Match" {
         It "returns true for things that match" {

@@ -8,7 +8,7 @@ BeforeAll {
 # not used but might be useful for future reference
 # Describe 'ConvertTo-PesterResult' {
 #     BeforeAll {
-#         $getPesterResult = InPesterModuleScope { ${function:ConvertTo-PesterResult} }
+#         $getPesterResult = InModuleScope -ModuleName Pester { ${function:ConvertTo-PesterResult} }
 #     }
 
 #     Context 'failed tests in Tests file' {

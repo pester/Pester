@@ -101,6 +101,11 @@ function New-PesterState {
         # Format-NicelyForTemplate lives in Format2.ps1, which is not loaded when the runtime is
         # tested in isolation (Pester.Runtime.ts.ps1); fall back to plain interpolation there.
         FormatNicelyForTemplate = $(if ($null -ne ${function:Format-NicelyForTemplate}) { ${function:Format-NicelyForTemplate} } else { { param($____PesterFallbackValue) "$($____PesterFallbackValue)" } })
+
+        # The same, for the function that turns one <template> token into its piece of the
+        # expandable string. Get-TemplateTokenExpression is in this file, so it is always
+        # loaded with the runtime and needs no fallback.
+        ExpandTemplateToken     = ${function:Get-TemplateTokenExpression}
     }
 
     $o.TotalStopWatch.Restart()
@@ -410,12 +415,16 @@ function Invoke-Block ($previousBlock) {
                         -ScriptBlock $sb `
                         -OuterSetup @(
                         $(if (-not (Is-Discovery) -and (-not $Block.Skip)) {
-                                @($previousBlock.EachBlockSetup) + @($block.OneTimeTestSetup)
+                                @($previousBlock.EachBlockSetup)
                             })
+                        # The name is expanded before BeforeAll runs. Expanding it only afterwards meant
+                        # a failing BeforeAll left every iteration of a data-driven block printed as the
+                        # template, so three failures all read 'Test <_>' with nothing to tell them apart
+                        # (#2571). It is expanded again after BeforeAll, see below.
                         $(if (-not $Block.IsRoot) {
                                 # expand block name by evaluating the <> templates, only match templates that have at least 1 character and are not escaped by `<abc`>
                                 # the $private:____PesterExpanded* locals below neither leak into nor inherit from the user scope
-                                $sb = {
+                                $expandNameSb = {
 
                                     $____Pester.CurrentBlock.ExpandedName = if ($____Pester.CurrentBlock.Name -like "*<*") {
                                         $private:____PesterExpandedName = [System.Text.StringBuilder]::new($____Pester.CurrentBlock.Name.Length)
@@ -424,23 +433,11 @@ function Invoke-Block ($previousBlock) {
                                             $null = $private:____PesterExpandedName.Append($____Pester.CurrentBlock.Name.Substring($private:____PesterExpandedPos, $private:____PesterExpandedMatch.Index - $private:____PesterExpandedPos))
                                             if ($private:____PesterExpandedMatch.Groups[1].Success) {
                                                 $private:____PesterExpandedToken = $private:____PesterExpandedMatch.Groups[1].Value
-                                                # The variable a template starts with, e.g. 'Foo' in '<Foo.Bar>'. [regex]::Match rather
-                                                # than -match, which would write to the user's $Matches.
-                                                $private:____PesterExpandedVarMatch = [regex]::Match($private:____PesterExpandedToken, '^[\w:]+')
-                                                if (-not $private:____PesterExpandedVarMatch.Success -or $private:____PesterExpandedVarMatch.Value.Contains(':')) {
-                                                    # Not a plain variable: '<(Get-Date)>' is an expression, and '<env:HOME>' or
-                                                    # '<variable:gv>' names a provider path that PSVariable.Get does not resolve, so a
-                                                    # qualified template is evaluated the way it always was.
-                                                    $null = $private:____PesterExpandedName.Append('$(& $____Pester.FormatNicelyForTemplate ($').Append($private:____PesterExpandedToken).Append('))')
-                                                }
-                                                else {
-                                                    # When the variable does not exist there is nothing to put in its place, and printing
-                                                    # $null hid the mistake, so keep the template as it was written (#3048). The check is
-                                                    # part of the expandable string rather than done here, so it runs in the same scope the
-                                                    # variable itself would resolve in. A variable that exists and holds $null still renders
-                                                    # as $null.
-                                                    $null = $private:____PesterExpandedName.Append('$(if ($null -ne $ExecutionContext.SessionState.PSVariable.Get(''').Append($private:____PesterExpandedVarMatch.Value).Append(''')) { & $____Pester.FormatNicelyForTemplate ($').Append($private:____PesterExpandedToken).Append(') } else { ''<').Append($private:____PesterExpandedToken.Replace("'", "''")).Append('>'' })')
-                                                }
+                                                # One <template> token becomes one piece of the expandable string. The executed and the
+                                                # skipped-test expansions must build the same string, so both go through
+                                                # Get-TemplateTokenExpression. It is reached through the state object because this runs
+                                                # in the user's session state, where Pester's own functions are not visible.
+                                                $null = $private:____PesterExpandedName.Append((& $____Pester.ExpandTemplateToken $private:____PesterExpandedToken '$____Pester.FormatNicelyForTemplate'))
                                             }
                                             elseif ($private:____PesterExpandedMatch.Groups[2].Success) { $null = $private:____PesterExpandedName.Append($private:____PesterExpandedMatch.Groups[2].Value) }
                                             else { $null = $private:____PesterExpandedName.Append('`').Append($private:____PesterExpandedMatch.Groups[3].Value) }
@@ -478,9 +475,28 @@ function Invoke-Block ($previousBlock) {
                                 }
 
                                 $SessionStateInternal = $script:ScriptBlockSessionStateInternalProperty.GetValue($State.CurrentBlock.ScriptBlock, $null)
-                                $script:ScriptBlockSessionStateInternalProperty.SetValue($sb, $SessionStateInternal)
+                                $script:ScriptBlockSessionStateInternalProperty.SetValue($expandNameSb, $SessionStateInternal)
 
-                                $sb
+                                # The early pass gives up quietly. Expanding a name evaluates whatever the
+                                # templates contain, and a template that only resolves once BeforeAll has run,
+                                # e.g. '<($svc.GetType().Name)>' with $svc assigned there, throws. That error
+                                # used to surface after BeforeAll, where it is the author's own doing. Failing
+                                # the block before BeforeAll runs would break a file that works today, so the
+                                # early pass keeps whatever ExpandedName already holds, and the pass after
+                                # BeforeAll reports the error, exactly as it did before.
+                                $expandNameEarlySb = [ScriptBlock]::Create("try {`n" + $expandNameSb.ToString() + "`n}`ncatch { }")
+                                $script:ScriptBlockSessionStateInternalProperty.SetValue($expandNameEarlySb, $SessionStateInternal)
+
+                                $expandNameEarlySb
+                            })
+                        $(if (-not (Is-Discovery) -and (-not $Block.Skip)) {
+                                @($block.OneTimeTestSetup)
+                                # Expanded again after BeforeAll, because a name may use a variable that
+                                # BeforeAll assigns and the single late expansion resolved those. The
+                                # early pass above is only there for the case where BeforeAll throws, so
+                                # this one decides the final name, exactly as it did before. The element
+                                # above assigns $expandNameSb, and this array evaluates it first.
+                                if (-not $Block.IsRoot) { $expandNameSb }
                             })
                     ) `
                         -OuterTeardown $( if (-not (Is-Discovery) -and (-not $Block.Skip)) {
@@ -607,17 +623,71 @@ function New-Test {
     }
 }
 
-function Expand-NameForSkippedTest {
-    # A skipped test never runs its setup, which is where <template> names are normally expanded
-    # (see the expansion setup in Invoke-TestItem). So a skipped data-driven test used to show the
-    # raw template, e.g. 'Value <_>' three times instead of 'Value foo' / 'Value bar' / ... (#2427).
+function Get-TemplateTokenExpression {
+    # One <template> token from a block or test name becomes one piece of the expandable string that
+    # is built for that name. The executed expansion (Invoke-Block, Invoke-TestItem) and the
+    # skipped-test expansion (Expand-NameFromData) must produce the same string, so both come here.
+    # Every check that depends on scope goes into the string rather than being done now, so it runs
+    # in the scope the template itself resolves in.
+    param (
+        # The text between the angle brackets, e.g. 'Foo.Bar' in '<Foo.Bar>'.
+        [string] $Token,
+        # How the caller reaches FormatNicelyForTemplate: the executed expansion runs in the user's
+        # session state and reads it off the state object, Expand-NameFromData injects it as a
+        # variable into the scriptblock it builds.
+        [string] $Formatter
+    )
+
+    # The token as it was written, as a literal for the generated string.
+    $asWritten = "'<" + $Token.Replace("'", "''") + ">'"
+
+    # [regex]::Match rather than -match, which would write to the user's $Matches.
+    $qualifier = [regex]::Match($Token, '^(/?)(\w+):(?!:)')
+
+    if ($qualifier.Success -and $qualifier.Groups[1].Value) {
+        # '</w:p>' is the command '$/w:p' and never read a drive, so it stays as it was written
+        # whatever drives exist (#3120).
+        return '$(' + $asWritten + ')'
+    }
+
+    if ($qualifier.Success -and $qualifier.Groups[2].Value -notin 'global', 'local', 'script', 'private', 'using') {
+        # Qualified by something that is neither a scope nor a drive, e.g. the XML tag '<w:p>', so it
+        # is text rather than a variable and stays as it was written (#3120). It used to expand to
+        # $null. Drive.GetAll() rather than Get-PSDrive, so no command lookup is added and a mocked
+        # or shadowed Get-PSDrive cannot change a name.
+        return '$(if ($ExecutionContext.SessionState.Drive.GetAll().Name -contains ''' + $qualifier.Groups[2].Value + ''') { & ' + $Formatter + ' ($' + $Token + ') } else { ' + $asWritten + ' })'
+    }
+
+    # The variable a template starts with, e.g. 'Foo' in '<Foo.Bar>'.
+    $varMatch = [regex]::Match($Token, '^[\w:]+')
+    if (-not $varMatch.Success -or $varMatch.Value.Contains(':')) {
+        # Not a plain variable: '<(Get-Date)>' is an expression, and '<env:HOME>' or '<variable:gv>'
+        # names a provider path that PSVariable.Get does not resolve, so a qualified template is
+        # evaluated the way it always was.
+        return '$(& ' + $Formatter + ' ($' + $Token + '))'
+    }
+
+    # When the variable does not exist there is nothing to put in its place, and printing $null hid
+    # the mistake, so keep the template as it was written (#3048). A variable that exists and holds
+    # $null still renders as $null.
+    return '$(if ($null -ne $ExecutionContext.SessionState.PSVariable.Get(''' + $varMatch.Value + ''')) { & ' + $Formatter + ' ($' + $Token + ') } else { ' + $asWritten + ' })'
+}
+
+function Expand-NameFromData {
+    # Expands a <template> name against the -ForEach data alone, without running the test's setup.
+    # Invoke-TestItem calls this in two places: for a skipped test, which never runs the setup that
+    # normally expands the name and so used to show the raw template, e.g. 'Value <_>' three times
+    # instead of 'Value foo' / 'Value bar' / ... (#2427), and, when Debug.ShowStartMarkers is on, for
+    # a test that is about to run, before the plugin steps, so the start marker has a name to print
+    # (#2635).
     #
     # We expand the same way an executed test does: build the same #2044-safe expandable string and
     # evaluate the <template> expressions against the -ForEach data, in the test's session state, so a
     # skipped test gets the same name it would get when run (<_>, <Name>, but also <_.Length> etc.).
     # The only thing we don't have is the setup state, so if a template refers to something that only
-    # setup would define the expansion throws just like it would for a run, and we fall back to the raw
-    # template name rather than failing the skipped test.
+    # setup would define, the expansion throws and we fall back to the raw template name. For a skipped
+    # test that is the whole name it gets. For a test that is about to run it is only the name the start
+    # marker prints, and the setup expansion that follows fails the same way it does today.
     param (
         [string] $Name,
         $Data,
@@ -645,16 +715,7 @@ function Expand-NameForSkippedTest {
             # string so it runs against the test's session state and the bound data, not against
             # whatever is in scope here.
             $token = $match.Groups[1].Value
-            $varMatch = [regex]::Match($token, '^[\w:]+')
-            if (-not $varMatch.Success -or $varMatch.Value.Contains(':')) {
-                # Not a plain variable: '<(Get-Date)>' is an expression, and '<env:HOME>' or
-                # '<variable:gv>' names a provider path that PSVariable.Get does not resolve, so a
-                # qualified template is evaluated the way it always was.
-                $null = $builder.Append('$(& $____PesterFormatNicelyForTemplate ($').Append($token).Append('))')
-            }
-            else {
-                $null = $builder.Append('$(if ($null -ne $ExecutionContext.SessionState.PSVariable.Get(''').Append($varMatch.Value).Append(''')) { & $____PesterFormatNicelyForTemplate ($').Append($token).Append(') } else { ''<').Append($token.Replace("'", "''")).Append('>'' })')
-            }
+            $null = $builder.Append((Get-TemplateTokenExpression -Token $token -Formatter '$____PesterFormatNicelyForTemplate'))
         }
         elseif ($match.Groups[2].Success) { $null = $builder.Append($match.Groups[2].Value) }
         else { $null = $builder.Append('`').Append($match.Groups[3].Value) }
@@ -690,8 +751,8 @@ function Expand-NameForSkippedTest {
         if ($null -ne $expanded -and 0 -lt @($expanded).Count) { [string]$expanded[0] } else { $Name }
     }
     catch {
-        # A skipped test's name must never fail the run. If a template needs something only setup would
-        # provide, keep the raw template rather than throwing, same visible result as before the fix.
+        # Expanding a name must never fail the run. If a template needs something only setup would
+        # provide, keep the raw template rather than throwing.
         $Name
     }
 }
@@ -735,6 +796,22 @@ function Invoke-TestItem {
             Write-PesterDebugMessage -Scope Runtime "Running test '$($Test.Name)'."
         }
 
+        # <template> names are expanded by a setup scriptblock further down, which runs after the
+        # plugin steps below. The start marker is one of those plugin steps, so it printed
+        # '[|] Iteration <_>...' for every iteration of a data-driven test (#2635). Expand the name
+        # from the -ForEach data here, the same way a skipped test does, so the marker has something
+        # to print. The setup expands it again afterwards and that pass decides the final name,
+        # because it also sees what the setups defined.
+        #
+        # Only when the marker is actually printed. Expanding a name costs a parse and an invocation,
+        # and for 2000 data-driven tests that is about 200ms, which is not worth paying when nothing
+        # reads the name this early.
+        if ($PesterPreference.Debug.ShowStartMarkers.Value -and
+            ($null -ne $Test.Data -or -not [string]::IsNullOrEmpty($Test.GroupId)) -and ($Test.Name -like '*<*')) {
+            $testSessionStateInternal = $script:ScriptBlockSessionStateInternalProperty.GetValue($Test.ScriptBlock, $null)
+            $Test.ExpandedName = Expand-NameFromData -Name $Test.Name -Data $Test.Data -SessionStateInternal $testSessionStateInternal -FormatNicelyForTemplate $State.FormatNicelyForTemplate
+        }
+
         # no callbacks are provided because we are not transitioning between any states
         $frameworkSetupResult = Invoke-ScriptBlock `
             -OuterSetup @(
@@ -764,7 +841,7 @@ function Invoke-TestItem {
             # path uses before binding data (#2427).
             if (($null -ne $Test.Data -or -not [string]::IsNullOrEmpty($Test.GroupId)) -and ($Test.Name -like '*<*')) {
                 $testSessionStateInternal = $script:ScriptBlockSessionStateInternalProperty.GetValue($Test.ScriptBlock, $null)
-                $Test.ExpandedName = Expand-NameForSkippedTest -Name $Test.Name -Data $Test.Data -SessionStateInternal $testSessionStateInternal -FormatNicelyForTemplate $State.FormatNicelyForTemplate
+                $Test.ExpandedName = Expand-NameFromData -Name $Test.Name -Data $Test.Data -SessionStateInternal $testSessionStateInternal -FormatNicelyForTemplate $State.FormatNicelyForTemplate
                 $Test.ExpandedPath = "$($block.ExpandedPath).$($Test.ExpandedName)"
             }
 
@@ -849,23 +926,11 @@ function Invoke-TestItem {
                                     $null = $private:____PesterExpandedName.Append($____Pester.CurrentTest.Name.Substring($private:____PesterExpandedPos, $private:____PesterExpandedMatch.Index - $private:____PesterExpandedPos))
                                     if ($private:____PesterExpandedMatch.Groups[1].Success) {
                                         $private:____PesterExpandedToken = $private:____PesterExpandedMatch.Groups[1].Value
-                                        # The variable a template starts with, e.g. 'Foo' in '<Foo.Bar>'. [regex]::Match rather
-                                        # than -match, which would write to the user's $Matches.
-                                        $private:____PesterExpandedVarMatch = [regex]::Match($private:____PesterExpandedToken, '^[\w:]+')
-                                        if (-not $private:____PesterExpandedVarMatch.Success -or $private:____PesterExpandedVarMatch.Value.Contains(':')) {
-                                            # Not a plain variable: '<(Get-Date)>' is an expression, and '<env:HOME>' or
-                                            # '<variable:gv>' names a provider path that PSVariable.Get does not resolve, so a
-                                            # qualified template is evaluated the way it always was.
-                                            $null = $private:____PesterExpandedName.Append('$(& $____Pester.FormatNicelyForTemplate ($').Append($private:____PesterExpandedToken).Append('))')
-                                        }
-                                        else {
-                                            # When the variable does not exist there is nothing to put in its place, and printing
-                                            # $null hid the mistake, so keep the template as it was written (#3048). The check is
-                                            # part of the expandable string rather than done here, so it runs in the same scope the
-                                            # variable itself would resolve in. A variable that exists and holds $null still renders
-                                            # as $null.
-                                            $null = $private:____PesterExpandedName.Append('$(if ($null -ne $ExecutionContext.SessionState.PSVariable.Get(''').Append($private:____PesterExpandedVarMatch.Value).Append(''')) { & $____Pester.FormatNicelyForTemplate ($').Append($private:____PesterExpandedToken).Append(') } else { ''<').Append($private:____PesterExpandedToken.Replace("'", "''")).Append('>'' })')
-                                        }
+                                        # One <template> token becomes one piece of the expandable string. The executed and the
+                                        # skipped-test expansions must build the same string, so both go through
+                                        # Get-TemplateTokenExpression. It is reached through the state object because this runs
+                                        # in the user's session state, where Pester's own functions are not visible.
+                                        $null = $private:____PesterExpandedName.Append((& $____Pester.ExpandTemplateToken $private:____PesterExpandedToken '$____Pester.FormatNicelyForTemplate'))
                                     }
                                     elseif ($private:____PesterExpandedMatch.Groups[2].Success) { $null = $private:____PesterExpandedName.Append($private:____PesterExpandedMatch.Groups[2].Value) }
                                     else { $null = $private:____PesterExpandedName.Append('`').Append($private:____PesterExpandedMatch.Groups[3].Value) }

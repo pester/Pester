@@ -1866,13 +1866,51 @@ i -PassThru:$PassThru {
             $r.Containers[0].Result = 'Failed'
             $r.Containers[0].ErrorRecord.Exception | Verify-Type ([System.ArgumentException])
             $r.Containers[0].ErrorRecord.Exception.Message -match 'AllowNullOrEmptyForEach' | Verify-True
-            $r.Containers[0].ErrorRecord.Exception.Message -match 'FailOnNullOrEmptyForEach' | Verify-True
             # The message names the It, otherwise a file with more than one of them says nothing
             # about which one is wrong, and the reader only gets a line number in the trace (#3057).
             $r.Containers[0].ErrorRecord.Exception.Message -match "It 'i'" | Verify-True
             $r.Containers[0].ErrorRecord.FullyQualifiedErrorId | Verify-Equal 'PesterUserError'
             $r.Containers[1].Result = 'Failed'
             $r.Containers[1].ErrorRecord.Exception | Verify-Type ([System.ArgumentException])
+        }
+
+        t "The message for a `$null -ForEach says to check BeforeDiscovery, the one for an empty array does not" {
+            # $null and @() are different mistakes with different fixes. An empty array is usually a
+            # collection that really is empty, and -AllowNullOrEmptyForEach is the right answer. $null
+            # is usually a variable assigned in BeforeAll, which does not exist yet during discovery,
+            # and allowing it would keep those tests from ever running (#3096).
+            $sbEmpty = {
+                Describe 'd' {
+                    Context 'c' -ForEach @() {
+                        It 'i' { }
+                    }
+                }
+            }
+
+            $sbNull = {
+                Describe 'd' {
+                    # The same thing a variable assigned in BeforeAll gives during discovery, in a
+                    # file that does not run with Set-StrictMode. With strict mode on, reading the
+                    # unassigned variable throws before Pester sees the value.
+                    Context 'c' -ForEach $null {
+                        It 'i' { }
+                    }
+                }
+            }
+
+            $c = New-PesterConfiguration
+            $c.Run.Container = New-PesterContainer -ScriptBlock $sbEmpty, $sbNull
+            $c.Run.PassThru = $true
+            $r = Invoke-Pester -Configuration $c
+
+            $empty = $r.Containers[0].ErrorRecord.Exception.Message
+            $empty | Verify-Like "Context 'c' was given an empty array for -ForEach.*"
+            $empty -like '*BeforeDiscovery*' | Verify-False
+
+            $nulled = $r.Containers[1].ErrorRecord.Exception.Message
+            $nulled | Verify-Like "Context 'c' was given `$null for -ForEach.*"
+            $nulled | Verify-Like '*assigned in BeforeDiscovery*'
+            $nulled | Verify-Like '*AllowNullOrEmptyForEach*'
         }
 
         t "Providing empty or `$null -ForEach will generate nothing when using -AllowNullOrEmptyForEach" {
@@ -1993,7 +2031,6 @@ i -PassThru:$PassThru {
             $r.Containers[2].Result = 'Failed'
             $r.Containers[2].ErrorRecord.Exception | Verify-Type ([System.ArgumentException])
             $r.Containers[2].ErrorRecord.Exception.Message -match 'AllowNullOrEmptyForEach' | Verify-True
-            $r.Containers[2].ErrorRecord.Exception.Message -match 'FailOnNullOrEmptyForEach' | Verify-True
             $r.Containers[0].ErrorRecord.Exception.Message -match "Describe 'dEmpty'" | Verify-True
             $r.Containers[2].ErrorRecord.Exception.Message -match "Context 'cEmpty'" | Verify-True
             $r.Containers[3].Result = 'Failed'
@@ -2280,6 +2317,105 @@ i -PassThru:$PassThru {
             finally { $env:PESTER_TEMPLATE_PROBE = $null }
         }
 
+        t "a template qualified by something that is neither a scope nor a drive stays as it was written (#3120)" {
+            # '<w:p>' became $null and '</w:p>' failed the test with a CommandNotFoundException for
+            # '$/w:p', so an XML tag in a name could not be written without escaping it.
+            $sb = {
+                Describe 'd <w:p></w:p>' {
+                    It 'i <w:p>text</w:p>' { 1 | Should -Be 1 }
+                    # Only the tag is kept, the other templates in the name still expand.
+                    It 'i <w:p><_></w:p>' -ForEach 1 { }
+                    It 'i <w:p w:val="1"/>' { }
+                }
+            }
+
+            $container = New-PesterContainer -ScriptBlock $sb
+            $r = Invoke-Pester -Container $container -PassThru
+            $r.Containers[0].Blocks[0].ExpandedName | Verify-Equal 'd <w:p></w:p>'
+            $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'i <w:p>text</w:p>'
+            $r.Containers[0].Blocks[0].Tests[0].Result | Verify-Equal 'Passed'
+            $r.Containers[0].Blocks[0].Tests[1].ExpandedName | Verify-Equal 'i <w:p>1</w:p>'
+            $r.Containers[0].Blocks[0].Tests[2].ExpandedName | Verify-Equal 'i <w:p w:val="1"/>'
+            $r.FailedCount | Verify-Equal 0
+        }
+
+        t "a skipped test keeps a template qualified by something that is neither a scope nor a drive as it was written (#3120)" {
+            # A skipped test expands its name without running it, and only when it has data.
+            $sb = {
+                Describe 'd' {
+                    It 'skip <w:p> <_>' -Skip -ForEach 1 { }
+                    It 'skip </w:p> <_>' -Skip -ForEach 1 { }
+                }
+            }
+
+            $container = New-PesterContainer -ScriptBlock $sb
+            $r = Invoke-Pester -Container $container -PassThru
+            $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'skip <w:p> 1'
+            $r.Containers[0].Blocks[0].Tests[1].ExpandedName | Verify-Equal 'skip </w:p> 1'
+        }
+
+        t "a template qualified by a scope is still evaluated, there is no drive named global (#3120)" {
+            $global:PesterTemplateProbe3120 = 41
+            try {
+                $sb = {
+                    Describe 'd' {
+                        It 'i <global:PesterTemplateProbe3120 + 1> <GLOBAL:PesterTemplateProbe3120>' { }
+                        It 'skip <global:PesterTemplateProbe3120 + 1> <_>' -Skip -ForEach 1 { }
+                    }
+                }
+
+                $container = New-PesterContainer -ScriptBlock $sb
+                $r = Invoke-Pester -Container $container -PassThru
+                $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'i 42 41'
+                $r.Containers[0].Blocks[0].Tests[1].ExpandedName | Verify-Equal 'skip 42 1'
+            }
+            finally { Remove-Variable -Name PesterTemplateProbe3120 -Scope Global }
+        }
+
+        t "a template qualified by a drive that exists is still evaluated (#3120)" {
+            $root = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType Directory -Path $root
+            try {
+                Set-Content -LiteralPath (Join-Path $root 'p') -Value 'from the drive'
+                $sb = {
+                    param ($Root)
+                    BeforeAll { $null = New-PSDrive -Name pw3120 -PSProvider FileSystem -Root $Root }
+                    Describe 'd <pw3120:p>' {
+                        It 'i <pw3120:p> <PW3120:p>' { }
+                        It 'skip <pw3120:p> <_>' -Skip -ForEach 1 { }
+                        # '$/pw3120:p' is a command name, it never read the drive.
+                        It 'i </pw3120:p>' { }
+                    }
+                }
+
+                $container = New-PesterContainer -ScriptBlock $sb -Data @{ Root = $root }
+                $r = Invoke-Pester -Container $container -PassThru
+                $r.Containers[0].Blocks[0].ExpandedName | Verify-Equal 'd from the drive'
+                $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'i from the drive from the drive'
+                $r.Containers[0].Blocks[0].Tests[1].ExpandedName | Verify-Equal 'skip from the drive 1'
+                $r.Containers[0].Blocks[0].Tests[2].ExpandedName | Verify-Equal 'i </pw3120:p>'
+                $r.FailedCount | Verify-Equal 0
+            }
+            finally {
+                Remove-Item -LiteralPath $root -Recurse -Force
+            }
+        }
+
+        t "a template that reads a static member is still evaluated, '::' does not qualify it (#3120)" {
+            $sb = {
+                Describe 'd <_::MaxValue>' -ForEach ([int]) {
+                    It 'i <_::MaxValue>' -ForEach ([int]) { }
+                    It 'skip <_::MaxValue>' -Skip -ForEach ([int]) { }
+                }
+            }
+
+            $container = New-PesterContainer -ScriptBlock $sb
+            $r = Invoke-Pester -Container $container -PassThru
+            $r.Containers[0].Blocks[0].ExpandedName | Verify-Equal 'd 2147483647'
+            $r.Containers[0].Blocks[0].Tests[0].ExpandedName | Verify-Equal 'i 2147483647'
+            $r.Containers[0].Blocks[0].Tests[1].ExpandedName | Verify-Equal 'skip 2147483647'
+        }
+
         t "a skipped test keeps a template whose variable does not exist as it was written (#3048)" {
             $sb = {
                 Describe 'd' {
@@ -2364,7 +2500,7 @@ i -PassThru:$PassThru {
             $tests[1].ExpandedName | Verify-Equal 'i $null'
         }
 
-        t "ExpandedPath is expanded for parent blocks when block setup fails" {
+        t "A block whose own setup fails still carries its expanded name (#2571)" {
             $sb = {
                 Describe 'd <_>' {
                     Describe 'd2 <_>' {
@@ -2377,9 +2513,45 @@ i -PassThru:$PassThru {
             $container = New-PesterContainer -ScriptBlock $sb
             $r = Invoke-Pester -Container $container -PassThru
             $r.Containers[0].Blocks[0].Blocks[0].Result | Verify-Equal 'Failed'
-            $r.Containers[0].Blocks[0].Blocks[0].ExpandedName | Verify-Equal 'd2 <_>'
-            # ExpandedPath is updated as far as possible (parent block) before failure in block
-            $r.Containers[0].Blocks[0].Blocks[0].ExpandedPath | Verify-Equal 'd 1.d2 <_>'
+            # The name is expanded before BeforeAll runs, so the failing block is named as the run
+            # generated it. Both of these used to keep the template, and every iteration of a
+            # data-driven block was then reported under the same name (#2571).
+            $r.Containers[0].Blocks[0].Blocks[0].ExpandedName | Verify-Equal 'd2 1'
+            $r.Containers[0].Blocks[0].Blocks[0].ExpandedPath | Verify-Equal 'd 1.d2 1'
+        }
+
+        t "A name that uses a variable assigned in BeforeAll still resolves (#2571)" {
+            # The expansion runs a second time after BeforeAll, so this keeps working. The early pass
+            # cannot resolve $x, and on its own it would have left the name as 'uses <x>'.
+            $sb = {
+                Describe 'uses <x>' {
+                    BeforeAll { $x = 'from BeforeAll' }
+                    It 'i' { 1 | Should -Be 1 }
+                }
+            }
+
+            $container = New-PesterContainer -ScriptBlock $sb
+            $r = Invoke-Pester -Container $container -PassThru
+            $r.Containers[0].Blocks[0].ExpandedName | Verify-Equal 'uses from BeforeAll'
+            $r.Containers[0].Blocks[0].Tests[0].Result | Verify-Equal 'Passed'
+        }
+
+        t "A template that needs BeforeAll state does not fail the block (#2571)" {
+            # The early expansion evaluates the template, and $svc is not assigned until BeforeAll
+            # runs, so calling a method on it throws there. That must not fail the block. The pass
+            # after BeforeAll is the one that reports a template error, which is what happened
+            # before the early pass existed.
+            $sb = {
+                Describe 'service <($svc.GetType().Name)>' {
+                    BeforeAll { $svc = 'text' }
+                    It 'runs' { 1 | Should -Be 1 }
+                }
+            }
+
+            $container = New-PesterContainer -ScriptBlock $sb
+            $r = Invoke-Pester -Container $container -PassThru
+            $r.Containers[0].Blocks[0].ExpandedName | Verify-Equal 'service String'
+            $r.Containers[0].Blocks[0].Tests[0].Result | Verify-Equal 'Passed'
         }
 
         t "ExpandedPath is expanded for parent blocks when test is skipped or fails in BeforeEach" {

@@ -184,6 +184,37 @@ i -PassThru:$PassThru {
             $i3Start = $output | Select-String -Pattern '\[\|\] i3\.\.\.$'
             @($i3Start).Count | Verify-Equal 1
         }
+
+        t 'Start markers show the expanded name of a data-driven test (#2635)' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Detailed'
+                $PesterPreference.Debug.ShowStartMarkers = $true
+                $PesterPreference.Output.CIFormat = 'None'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    Describe 'd1' {
+                        It 'Iteration <_>' -ForEach (@(1..3)) {
+                            1 | Should -Be 1
+                        }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            # only print the relevant part of output
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            # One marker per iteration, each with the value in it. All three used to read
+            # '[|] Iteration <_>...' (#2635).
+            @($output | Select-String -Pattern '\[\|\] Iteration 1\.\.\.$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[\|\] Iteration 2\.\.\.$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[\|\] Iteration 3\.\.\.$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern 'Iteration <_>').Count | Verify-Equal 0
+        }
     }
 
     b 'Output for container test count in Normal mode' {
@@ -341,6 +372,36 @@ i -PassThru:$PassThru {
             @($describe1).Count | Verify-Equal 1
             @($describe2).Count | Verify-Equal 1
         }
+
+        t 'A failing BeforeAll is reported under the expanded block name (#2571)' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Detailed'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+                $PesterPreference.Output.CIFormat = 'None'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    Describe 'Test <_>' -ForEach @('a', 'b') {
+                        BeforeAll { throw 'something' }
+                        It 'is a or b' { $_ | Should -Match '[ab]' }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            # only print the relevant part of output
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            # The error line and the summary at the end both name the iteration that failed. Both used
+            # to print 'Test <_>', which is one name for two failures (#2571).
+            @($output | Select-String -Pattern '\[-\] Describe Test a failed').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[-\] Describe Test b failed').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '^  - Test a$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '^  - Test b$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern 'Test <_>').Count | Verify-Equal 0
+        }
     }
 
     b 'Output for container names' {
@@ -369,6 +430,152 @@ i -PassThru:$PassThru {
             $run | Write-Host
 
             $run | Verify-Like '*[-]*<ScriptBlock>* failed with:*'
+        }
+    }
+
+    b 'Tests that did not run because a setup failed (#2646)' {
+        t 'A container whose BeforeAll fails lists them in Detailed output' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Detailed'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+                $PesterPreference.Output.CIFormat = 'None'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    BeforeAll { throw 'bad error' }
+                    Describe 'd1' {
+                        It 'i1' { }
+                        It 'i2' { }
+                    }
+                    Describe 'd2' {
+                        It 'i3' { }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            # only print the relevant part of output
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            # The run reports three failed tests and used to name none of them.
+            @($output | Select-String -Pattern '\[-\] d1\.i1$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[-\] d1\.i2$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[-\] d2\.i3$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern 'Tests Passed: 0, Failed: 3,').Count | Verify-Equal 1
+        }
+
+        t 'Normal output does not list them' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Normal'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+                $PesterPreference.Output.CIFormat = 'None'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    BeforeAll { throw 'bad error' }
+                    Describe 'd1' {
+                        It 'i1' { }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            @($output | Select-String -Pattern '\[-\] d1\.i1$').Count | Verify-Equal 0
+        }
+
+        t 'A block whose BeforeAll fails lists its own tests and the ones in blocks under it' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Detailed'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+                $PesterPreference.Output.CIFormat = 'None'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    Describe 'outer' {
+                        It 'runs first' { }
+                        Describe 'broken' {
+                            BeforeAll { throw 'no' }
+                            It 'i1' { }
+                            Context 'nested' {
+                                It 'i2' { }
+                            }
+                        }
+                        It 'runs last' { }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            @($output | Select-String -Pattern '\[-\] outer\.broken\.i1$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[-\] outer\.broken\.nested\.i2$').Count | Verify-Equal 1
+            # The tests around the failing block ran and are reported as themselves.
+            @($output | Select-String -Pattern '\[\+\] runs first').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[\+\] runs last').Count | Verify-Equal 1
+        }
+
+        t 'A test skipped by Run.SkipRemainingOnFailure is not listed' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Detailed'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+                $PesterPreference.Output.CIFormat = 'None'
+                $PesterPreference.Run.SkipRemainingOnFailure = 'Block'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    Describe 'd1' {
+                        It 'fails' { throw 'boom' }
+                        It 'never runs' { }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            # It is skipped, not failed, and it already has a line of its own.
+            @($output | Select-String -Pattern '\[!\] never runs').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[-\] d1\.never runs$').Count | Verify-Equal 0
+        }
+
+        t 'The list names the block the run generated, not the template' {
+            $sb = {
+                $PesterPreference = [PesterConfiguration]::Default
+                $PesterPreference.Output.Verbosity = 'Detailed'
+                $PesterPreference.Output.RenderMode = 'ConsoleColor'
+                $PesterPreference.Output.CIFormat = 'None'
+
+                $container = New-PesterContainer -ScriptBlock {
+                    Describe 'Test <_>' -ForEach @('a') {
+                        Context 'inner' {
+                            BeforeAll { throw 'bad' }
+                            It 'i1' { }
+                        }
+                    }
+                }
+                Invoke-Pester -Container $container
+            }
+
+            $output = Invoke-InNewProcess $sb
+            $null, $run = $output -join "`n" -split 'Running tests.'
+            $run | Write-Host
+
+            # The path is built from the block, which carries the expanded name. A test's own
+            # ExpandedPath is the one discovery gave it, and that still holds the template, so this
+            # line read 'Test <_>.inner.i1' (#2571).
+            @($output | Select-String -Pattern '\[-\] Test a\.inner\.i1$').Count | Verify-Equal 1
+            @($output | Select-String -Pattern '\[-\] Test <_>\.inner\.i1$').Count | Verify-Equal 0
         }
     }
 

@@ -395,3 +395,40 @@ function New-PesterUserErrorRecord {
         $Category,
         $TargetObject)
 }
+
+function New-NullOrEmptyForEachErrorRecord {
+    <#
+    .SYNOPSIS
+    Builds the error for a -ForEach that was given $null or an empty array.
+
+    .DESCRIPTION
+    $null and an empty array are two different mistakes and the fix is not the same, so the message
+    says which one it got. An empty array is usually a collection that really is empty, and
+    -AllowNullOrEmptyForEach is the right answer. $null is usually a variable that does not exist
+    during discovery, because it is assigned in BeforeAll instead of BeforeDiscovery, and allowing
+    that would keep the tests from ever running. One message for both sends half the readers to the
+    wrong fix (#3096).
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Management.Automation.ErrorRecord])]
+    param (
+        # Describe, Context or It, so the message names the block the reader is looking at.
+        [Parameter(Mandatory)]
+        [string] $CommandUsed,
+
+        [string] $Name,
+
+        [switch] $IsNull
+    )
+
+    $given = if ($IsNull) { '$null' } else { 'an empty array' }
+    $message = "$CommandUsed '$Name' was given $given for -ForEach."
+
+    if ($IsNull) {
+        $message += " If the data comes from a variable, check that the variable is assigned in BeforeDiscovery. A variable assigned in BeforeAll does not exist yet while -ForEach is evaluated, because that happens during discovery."
+    }
+
+    $message += " If $given is expected, use -AllowNullOrEmptyForEach on this $CommandUsed."
+
+    New-PesterUserErrorRecord -Message $message
+}

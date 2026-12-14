@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Get-TimeSpanFromStringWithUnit" {
         It "Throws when string is not a valid timespan string" {
             { Get-TimeSpanFromStringWithUnit 1f } | Verify-Throw

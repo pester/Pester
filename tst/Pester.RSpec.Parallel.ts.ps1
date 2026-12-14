@@ -185,10 +185,6 @@ i -PassThru:$PassThru {
 
     b "Run.Parallel durations" {
         t "uses wall-clock for the run total and blanks the per-phase run totals (#2794)" {
-            # Two files that each sleep ~1s would total ~2s if their container durations were summed.
-            # Running them in parallel overlaps that time, so the run's actual wall-clock is closer to
-            # a single file. Summing the container durations therefore overstates Run.Duration; the
-            # run total must instead be the orchestrator's measured wall-clock.
             $folder = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().Guid)
             $null = New-Item -ItemType Directory -Path $folder -Force
             Set-Content -Path (Join-Path $folder 'Slow1.Tests.ps1') -Value @'
@@ -214,15 +210,10 @@ Describe 'Slow2' {
                 $r = Invoke-Pester -Configuration $c
                 $sw.Stop()
 
-                # Naive sum of the overlapping container durations - the old (wrong) run total.
-                $containerSum = [TimeSpan]::Zero
-                foreach ($container in $r.Containers) { $containerSum += $container.Duration }
-
-                # Run total is the measured wall-clock: positive, never larger than the elapsed
-                # time around the whole call, and well below the naive sum because the files overlap.
+                # Runspace setup is outside the containers and can take longer than the
+                # time they save by overlapping. Bound the run by the caller's stopwatch.
                 ($r.Duration -gt [TimeSpan]::Zero) | Verify-True
                 ($r.Duration -le $sw.Elapsed) | Verify-True
-                ($r.Duration -lt $containerSum) | Verify-True
 
                 # The per-phase run totals are blanked - a single wall-clock figure for user,
                 # framework or discovery time is not meaningful once the files overlap.
@@ -451,6 +442,33 @@ Describe 'Second' {
 
                     $r.FailedCount | Verify-Equal 0
                     $r.PassedCount | Verify-Equal 2
+                }
+                finally { Pop-Location }
+            }
+            finally { Remove-Item -Path $folder -Recurse -Force }
+        }
+
+        t "resolves a relative Run.RepoRoot from the session location, not the process working directory" {
+            # Only the code coverage plugin used to make Run.RepoRoot absolute, so without coverage
+            # the chain resolved a relative RepoRoot with GetFullPath, against the process working
+            # directory, and the cascade did not apply.
+            $folder = New-CascadingBeforeContainerFolder
+            try {
+                Push-Location -Path (Split-Path -Path $folder -Parent)
+                try {
+                    $processDirectory = [System.IO.Directory]::GetCurrentDirectory()
+                    ($processDirectory -eq $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.Path) | Verify-False
+
+                    $c = [PesterConfiguration]::Default
+                    $c.Run.Path = $folder
+                    $c.Run.RepoRoot = Join-Path -Path '.' -ChildPath (Split-Path -Path $folder -Leaf)
+                    $c.Run.PassThru = $true
+                    $c.Output.Verbosity = 'None'
+                    $r = Invoke-Pester -Configuration $c
+
+                    $r.FailedCount | Verify-Equal 0
+                    $r.PassedCount | Verify-Equal 2
+                    $r.Configuration.Run.RepoRoot.Value | Verify-Equal $folder
                 }
                 finally { Pop-Location }
             }

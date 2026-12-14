@@ -1,4 +1,4 @@
-
+﻿
 # Module-scope marker used to make Should throw (instead of recording a failure) when it runs
 # inside a Mock ParameterFilter. Initialized once so the hot save/restore in Test-ParameterFilter
 # and the read in Set-AssertionPassResult can access it directly instead of via Get-Variable, and
@@ -15,8 +15,7 @@ function New-MockBehavior {
         [ScriptBlock] $ParameterFilter,
         [Parameter(Mandatory)]
         $Hook,
-        [string[]]$RemoveParameterType,
-        [string[]]$RemoveParameterValidation
+        [Switch] $Aggregate
     )
 
     [PSCustomObject] @{
@@ -26,6 +25,9 @@ function New-MockBehavior {
         IsDefault   = $null -eq $ParameterFilter
         IsInModule  = -not [string]::IsNullOrEmpty($ContextInfo.TargetModule)
         Verifiable  = $Verifiable
+        # When set the whole pipeline is collected and MockWith runs once from the end block over
+        # all the input, instead of once per piped item. See the -Aggregate switch on Mock. (#2154)
+        Aggregate   = [bool]$Aggregate
         Executed    = $false
         ScriptBlock = $MockWith
         Hook        = $Hook
@@ -221,6 +223,10 @@ function Create-MockHook ($contextInfo, $InvokeMockCallback) {
         Aliases                 = [Collections.Generic.List[object]]@($commandName)
         BootstrapFunctionName   = $mockName
         IsGlobal                = $false
+        # Greater than zero while this mock's MockWith body is on the stack. A call to the mocked
+        # command from inside its own body then goes to the original command instead of back into the
+        # mock, which used to recurse until PowerShell's call depth limit. (#3097)
+        ExecutingBehaviorDepth  = 0
         # The run that created this mock. A global mock installs a script-scope bootstrap alias in this
         # run, and if that alias leaks into a nested Invoke-Pester run, the bootstrap compares this id to
         # the currently executing run and defers to the original command when they differ (see Invoke-Mock).
@@ -950,6 +956,32 @@ function Resolve-Command {
     }
 }
 
+function Get-PipelineParameterName {
+    # Return the names of the parameters that take pipeline input (ValueFromPipeline or
+    # ValueFromPipelineByPropertyName). Used by -Aggregate mocks to bind the whole collected
+    # pipeline to the pipeline parameter, so a parameter filter can assert on all the input. Native
+    # applications have no metadata and no such parameters, so this returns nothing for them. (#2154)
+    param ($Metadata)
+
+    if ($null -eq $Metadata -or $null -eq $Metadata.Parameters) {
+        return
+    }
+
+    foreach ($parameter in $Metadata.Parameters.Values) {
+        $takesPipeline = $false
+        foreach ($parameterSet in $parameter.ParameterSets.Values) {
+            if ($parameterSet.ValueFromPipeline -or $parameterSet.ValueFromPipelineByPropertyName) {
+                $takesPipeline = $true
+                break
+            }
+        }
+
+        if ($takesPipeline) {
+            $parameter.Name
+        }
+    }
+}
+
 function Invoke-MockInternal {
     [CmdletBinding()]
     param (
@@ -1014,6 +1046,21 @@ function Invoke-MockInternal {
         }
 
         Process {
+            # -Aggregate mock: do not match or execute per piped item. Collect the whole pipeline
+            # and defer a single behavior match and a single execution to the end block. Behaviors are
+            # homogeneous per command (guarded in Mock), so the first one tells us the type. We stash the
+            # resolved behaviors and call history so the end block can reuse them without resolving again. (#2154)
+            $firstBehavior = @($Behaviors)[0]
+            if ($null -ne $firstBehavior -and $firstBehavior.Aggregate) {
+                $MockCallState['Aggregate'] = $true
+                $MockCallState['AggregateBehaviors'] = $Behaviors
+                $MockCallState['AggregateCallHistory'] = $CallHistory
+                if ($null -ne $InputObject) {
+                    $null = $MockCallState['InputObjects'].AddRange(@($InputObject))
+                }
+                return
+            }
+
             # the incoming caller session state is the place from where
             # the mock hook is invoked, this does not have to be the same as
             # the test "caller scope" that we saved earlier, we won't use the
@@ -1060,6 +1107,58 @@ function Invoke-MockInternal {
         }
 
         End {
+            # -Aggregate mock: the whole pipeline was collected in the process block. Now match a
+            # single behavior against the collected input and run it once, piping the input in so MockWith
+            # sees it as $input (and its own process/end blocks work). One call is recorded per pipeline. (#2154)
+            if ($MockCallState['Aggregate']) {
+                $SessionState = if ($CallerSessionState) { $CallerSessionState } else { $Hook.SessionState }
+                $collected = $MockCallState['InputObjects']
+
+                # Build the bound parameters the filter and the call history see: the parameters bound
+                # up front (everything except the pipeline) plus the pipeline parameter(s) set to the whole
+                # collection, so a filter can assert on all the piped input at once.
+                $aggregateBound = if ($null -ne $MockCallState['BeginBoundParameters']) { $MockCallState['BeginBoundParameters'].Clone() } else { @{} }
+                foreach ($pipelineParameterName in (Get-PipelineParameterName -Metadata $Hook.Metadata)) {
+                    if (-not $aggregateBound.ContainsKey($pipelineParameterName)) {
+                        $aggregateBound[$pipelineParameterName] = $collected.ToArray()
+                    }
+                }
+
+                $behavior, $failedFilterInvocations = FindMatchingBehavior -Behaviors @($MockCallState['AggregateBehaviors']) -BoundParameters $aggregateBound -ArgumentList @($MockCallState['BeginArgumentList']) -SessionState $SessionState -Hook $Hook -DynamicParamAliases $MockCallState['DynamicParamAliases']
+
+                if ($null -ne $behavior) {
+                    $call = @{
+                        BoundParams         = $aggregateBound
+                        Args                = $MockCallState['BeginArgumentList']
+                        Hook                = $Hook
+                        Behavior            = $behavior
+                        DynamicParamAliases = $MockCallState['DynamicParamAliases']
+                    }
+                    $key = "$($behavior.ModuleName)||$($behavior.CommandName)"
+                    $aggregateCallHistory = $MockCallState['AggregateCallHistory']
+                    if (-not $aggregateCallHistory.ContainsKey($key)) {
+                        $aggregateCallHistory.Add($key, [Collections.Generic.List[object]]@($call))
+                    }
+                    else {
+                        $aggregateCallHistory[$key].Add($call)
+                    }
+
+                    ExecuteBehavior -Behavior $behavior `
+                        -Hook $Hook `
+                        -BoundParameters $MockCallState['BeginBoundParameters'] `
+                        -ArgumentList @($MockCallState['BeginArgumentList']) `
+                        -InputObject $collected `
+                        -PipeInput
+
+                    return
+                }
+                else {
+                    $indentedFilters = foreach ($failedFilterInvocation in @($failedFilterInvocations)) { "    $failedFilterInvocation" }
+                    $filterList = $indentedFilters -join [System.Environment]::NewLine
+                    throw "No mock for command '$($Hook.CommandName)' matched the call: none of the parameter filters matched, and there is no default mock to fall back to. Add a default mock (e.g. ``Mock $($Hook.CommandName) { ... } -Aggregate``) or adjust an existing -ParameterFilter.$([System.Environment]::NewLine)$([System.Environment]::NewLine)The following parameter filters were evaluated and did not match:$([System.Environment]::NewLine)$filterList"
+                }
+            }
+
             if ($MockCallState['MatchedNoBehavior']) {
                 if ($PesterPreference.Debug.WriteDebugMessages.Value) {
                     Write-PesterDebugMessage -Scope Mock "The mock did not match any filtered behavior, and there was no default behavior. Failing."
@@ -1150,7 +1249,11 @@ function ExecuteBehavior {
         $Behavior,
         $Hook,
         [hashtable] $BoundParameters = @{ },
-        [object[]] $ArgumentList = @()
+        [object[]] $ArgumentList = @(),
+        # -Aggregate mocks pass the collected pipeline here and set -PipeInput so MockWith runs
+        # once with the whole pipeline as its $input, reproducing the real command's end-block behaviour. (#2154)
+        [object] $InputObject,
+        [switch] $PipeInput
     )
 
     $ModuleName = $Behavior.ModuleName
@@ -1183,7 +1286,11 @@ function ExecuteBehavior {
 
             ${M o d u l e N a m e},
 
-            ${Set Dynamic Parameter Variable}
+            ${Set Dynamic Parameter Variable},
+
+            ${I n p u t O b j e c t},
+
+            [switch] ${Pipe Input}
         )
 
         # This script block exists to hold variables without polluting the test script's current scope.
@@ -1202,7 +1309,14 @@ function ExecuteBehavior {
             }) -ScriptBlock ${Script Block}
         # define this in the current scope to be used instead of $PSBoundParameter if needed
         $PesterBoundParameters = if ($null -ne $___BoundParameters___) { $___BoundParameters___ } else { @{} }
-        & ${Script Block} @___BoundParameters___ @___ArgumentList___
+        if (${Pipe Input}) {
+            # -Aggregate mock: pipe the whole collected input into MockWith so it runs once and
+            # sees the pipeline as $input, the same way the real command's end block would. (#2154)
+            ${I n p u t O b j e c t} | & ${Script Block} @___BoundParameters___ @___ArgumentList___
+        }
+        else {
+            & ${Script Block} @___BoundParameters___ @___ArgumentList___
+        }
     }
 
     if ($null -eq $Hook) {
@@ -1227,13 +1341,23 @@ function ExecuteBehavior {
             }
         }
         'Set Dynamic Parameter Variable' = $SafeCommands['Set-DynamicParameterVariable']
+        'I n p u t O b j e c t'          = $InputObject
+        'Pipe Input'                     = [switch]$PipeInput
     }
 
     # the real scriptblock is passed to the other one, we are interested in the mock, not the wrapper, so I pass $block.ScriptBlock, and not $scriptBlock
     if ($PesterPreference.Debug.WriteDebugMessages.Value) {
         Write-ScriptBlockInvocationHint -Hint "Mock - of command $CommandName$(if ($ModuleName) { "from module $ModuleName"})" -ScriptBlock ($behavior.ScriptBlock)
     }
-    & $scriptBlock @splat
+    # A counter and not a flag: the body can reach this mock again through a command it calls, and
+    # every level has to be unwound before the mock takes calls again. (#3097)
+    $Hook.ExecutingBehaviorDepth++
+    try {
+        & $scriptBlock @splat
+    }
+    finally {
+        $Hook.ExecutingBehaviorDepth--
+    }
     if ($PesterPreference.Debug.WriteDebugMessages.Value) {
         Write-PesterDebugMessage -Scope Mock "Behavior for$(if ($ModuleName) { " $ModuleName -"}) $CommandName was executed."
     }

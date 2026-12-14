@@ -211,6 +211,18 @@ function Mock {
     validation requirements, and allows functions that are strict about their
     parameter validation to be mocked more easily.
 
+    .PARAMETER Aggregate
+    Makes the mock aggregate the whole pipeline and run MockWith once from the end
+    block, instead of once per piped item. Use it when the mocked command collects
+    pipeline input and produces its result once (a command with a process block that
+    accumulates and an end block that returns). Inside MockWith the collected input is
+    available as $input, and MockWith may define its own begin/process/end blocks.
+    Should -Invoke then counts one call per pipeline, and the parameter filter sees the
+    whole collected input bound to the pipeline parameter.
+
+    All mocks for a single command must be the same type. You cannot mix an -Aggregate mock and
+    a per-call mock for the same command in the same scope.
+
     .EXAMPLE
     Mock Get-ChildItem { return @{FullName = "A_File.TXT"} }
 
@@ -330,6 +342,20 @@ function Mock {
     Forward the caller's arguments with @PesterBoundParameters, a hashtable of
     the parameters that were bound on the mocked command.
 
+    .EXAMPLE
+    ```powershell
+    # Save-State collects the pipeline and writes once from its end block.
+    Mock Save-State { "saved $(@($input).Count) items" } -Aggregate
+
+    1..3 | Save-State | Should -Be "saved 3 items"
+    Should -Invoke Save-State -Times 1 -Exactly
+    ```
+
+    Without -Aggregate the mock would run once per piped item and return three objects. With
+    -Aggregate the whole pipeline is collected and MockWith runs once, matching how a command
+    with an aggregating end block behaves, and Should -Invoke counts one call for the
+    whole pipeline.
+
     .LINK
     https://pester.dev/docs/commands/Mock
 
@@ -344,7 +370,8 @@ function Mock {
         [ScriptBlock]$ParameterFilter,
         [string]$ModuleName,
         [string[]]$RemoveParameterType,
-        [string[]]$RemoveParameterValidation
+        [string[]]$RemoveParameterValidation,
+        [switch]$Aggregate
     )
     if (Is-Discovery) {
         # this is to allow mocks in between Describe and It which is discouraged but common
@@ -420,9 +447,19 @@ function Mock {
         $mockData.Behaviors[$contextInfo.Command.Name] = $behaviors
     }
 
-    $behavior = New-MockBehavior -ContextInfo $contextInfo -MockWith $MockWith -Verifiable:$Verifiable -ParameterFilter $ParameterFilter -Hook $hook
+    # All behaviors for one command must be the same type. A per-call mock records one call per piped
+    # item, an -Aggregate mock records one call per pipeline. Mixing them in the same scope would make the
+    # call history hold two different granularities and Should -Invoke could not count it coherently,
+    # so we reject it at definition time. (#2154)
+    if ($behaviors.Count -gt 0 -and [bool]$behaviors[0].Aggregate -ne [bool]$Aggregate) {
+        $existingType = if ($behaviors[0].Aggregate) { 'an -Aggregate' } else { 'a per-call' }
+        $newType = if ($Aggregate) { 'an -Aggregate' } else { 'a per-call' }
+        throw "Cannot add $newType mock for '$($contextInfo.Command.Name)' because $existingType mock is already defined for it in this scope. All mocks for a command must be the same type. Remove -Aggregate from the other mock, or add it here."
+    }
+
+    $behavior = New-MockBehavior -ContextInfo $contextInfo -MockWith $MockWith -Verifiable:$Verifiable -ParameterFilter $ParameterFilter -Hook $hook -Aggregate:$Aggregate
     if ($PesterPreference.Debug.WriteDebugMessages.Value) {
-        Write-PesterDebugMessage -Scope Mock -Message "Adding a new $(if ($behavior.IsDefault) {"default"} else {"parametrized"}) behavior to $(if ($behavior.ModuleName) { "$($behavior.ModuleName) - "})$($behavior.CommandName)."
+        Write-PesterDebugMessage -Scope Mock -Message "Adding a new $(if ($behavior.IsDefault) {"default"} else {"parametrized"})$(if ($behavior.Aggregate) {" aggregate (end)"}) behavior to $(if ($behavior.ModuleName) { "$($behavior.ModuleName) - "})$($behavior.CommandName)."
     }
     $behaviors.Add($behavior)
 }
@@ -755,6 +792,32 @@ function Get-MockDataForCurrentScope {
     $location.PluginData.Mock
 }
 
+function Assert-MockAssertionIsInRunPhase {
+    <#
+    .SYNOPSIS
+    Fails a mock assertion that is reached during discovery.
+
+    .DESCRIPTION
+    A mock assertion in a Describe or Context body runs during discovery, before any mock is set up
+    and before any command is called, so it cannot mean anything there. Pester 4 ran the body in
+    order, after the tests in that block, so a file moved from Pester 4 has the assertion at block
+    level by construction. Without this check Should -InvokeVerifiable passes silently, because the
+    list of verifiable mocks is empty at that point, and Should -Invoke fails on the command name,
+    which sends the reader looking for a typo. (#3100)
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string] $AssertionName
+    )
+
+    if (-not (Is-Discovery)) {
+        return
+    }
+
+    throw (New-PesterUserErrorRecord -Message "$AssertionName was called during discovery, where no mock is set up and nothing has been called yet. A call placed directly in a Describe or Context body runs during discovery. Pester 4 ran it after the tests in that block, so move it into an AfterAll or AfterEach block, or into the It that calls the mock.")
+}
+
 function Should-InvokeVerifiable ([switch] $Negate, [string] $Because) {
     <#
     .SYNOPSIS
@@ -786,6 +849,8 @@ function Should-InvokeVerifiable ([switch] $Negate, [string] $Because) {
 
     This will not throw an exception because the mock was invoked.
     #>
+    Assert-MockAssertionIsInRunPhase -AssertionName 'Should -InvokeVerifiable'
+
     $behaviors = @(Get-VerifiableBehaviors)
     Should-InvokeVerifiableInternal @PSBoundParameters -Behaviors $behaviors
 }
@@ -962,6 +1027,8 @@ function Should-InvokeAssertion {
     else {
         'Should -Invoke'
     }
+
+    Assert-MockAssertionIsInRunPhase -AssertionName $assertionName
 
     if ($null -ne $ActualValue) {
         throw "$assertionName does not take pipeline input or ActualValue."
@@ -1148,6 +1215,50 @@ function Should-InvokeAssertion {
 Set-ShouldOperatorHelpMessage -OperatorName Invoke `
     -HelpMessage 'Checks if a Mocked command has been called a certain number of times and throws an exception if it has not.'
 
+# The original command runs this many scopes below the code that called the mocked command: the
+# bootstrap function, this dispatcher, Invoke-InMockScope, and the script block it invokes. A -Scope
+# the caller wrote counts from the caller, so a routed call has to add this distance. Pinned by the
+# tests in Mock.Tests.ps1 that assert -Scope 1 reaches the caller, because adding or removing a
+# function between the bootstrap and that invocation changes it. (#3097)
+$script:RoutedScopeDistance = 5
+
+function Get-RoutedScopeValue {
+    # Returns the -Scope value to use for a routed call, or $null to leave the caller's value alone.
+    # Only a value that counts scopes is shifted. Global and Script do not count, and a -Scope that
+    # is not a PowerShell scope at all, such as Install-Module -Scope CurrentUser or an Azure
+    # resource path, must not be touched. (#3097)
+    param ($Command, $Scope)
+
+    # Only the built-in modules define -Scope as a count of scopes, and there it is always a string.
+    # The ones that mean something else use their own enum, like ConfigScope on
+    # Enable-ExperimentalFeature or ExecutionPolicyScope on Set-ExecutionPolicy.
+    if ($Command.ModuleName -notlike 'Microsoft.PowerShell.*') {
+        return $null
+    }
+
+    $scopeParameter = $Command.Parameters['Scope']
+    if ($null -eq $scopeParameter -or [string] -ne $scopeParameter.ParameterType) {
+        return $null
+    }
+
+    if ($Scope -is [int]) {
+        return $Scope + $script:RoutedScopeDistance
+    }
+
+    $text = "$Scope"
+    $number = 0
+    if ([int]::TryParse($text, [ref] $number) -and 0 -le $number) {
+        return $number + $script:RoutedScopeDistance
+    }
+
+    if ('local' -eq $text) {
+        # Local is the caller's own scope, which is the same as counting zero scopes up from it.
+        return $script:RoutedScopeDistance
+    }
+
+    return $null
+}
+
 function Invoke-Mock {
     [CmdletBinding()]
     param (
@@ -1183,30 +1294,68 @@ function Invoke-Mock {
         $Hook
     )
 
-    # A global mock is registered runspace-wide but still installs its bootstrap alias in the run that
-    # created it. When a nested Invoke-Pester run resolves that leaked alias, this dispatcher runs with the
-    # outer run's hook even though the mock does not belong to the nested run. Detect that by comparing the
-    # run that created the mock with the run that is currently executing, and defer to the original command
-    # so a global mock has no effect outside its own run (full isolation between nested runs).
+    # Two situations where this dispatcher behaves as if there were no mock at all and calls the
+    # original command.
+    $deferralReason = $null
     if ($Hook.IsGlobal -and $Hook.OwnerRunId -ne [Pester.GlobalMockHook]::CurrentRunId) {
+        # A global mock is registered runspace-wide but still installs its bootstrap alias in the run that
+        # created it. When a nested Invoke-Pester run resolves that leaked alias, this dispatcher runs with the
+        # outer run's hook even though the mock does not belong to the nested run. Detect that by comparing the
+        # run that created the mock with the run that is currently executing, and defer to the original command
+        # so a global mock has no effect outside its own run (full isolation between nested runs).
+        $deferralReason = "Global mock for $CommandName belongs to another Pester run (leaked into a nested run via its script-scope alias)"
+    }
+    elseif (0 -lt $Hook.ExecutingBehaviorDepth) {
+        # This mock's own MockWith body is on the stack, so the call came from inside the mock's
+        # implementation. Going back into the mock from there recursed until PowerShell's call depth
+        # limit, which took about twelve seconds and reported nothing about the mock. Inside its own
+        # body the command means the real command. (#3097)
+        $deferralReason = "Mock for $CommandName was called from inside its own MockWith body"
+    }
+
+    if ($null -ne $deferralReason) {
         if ('Process' -eq $FromBlock) {
             if ($PesterPreference.Debug.WriteDebugMessages.Value) {
-                Write-PesterDebugMessage -Scope MockCore "Global mock for $CommandName belongs to another Pester run (leaked into a nested run via its script-scope alias); calling the original command instead."
+                Write-PesterDebugMessage -Scope MockCore "$deferralReason; calling the original command instead."
             }
-            if ($null -ne $InputObject -and @($InputObject).Count -gt 0) {
-                # reproduce the original pipeline input; piping an empty collection would suppress the
-                # output of commands that do not take pipeline input (e.g. Get-Date), so only pipe when
-                # there is something to pipe.
-                $InputObject | & $Hook.OriginalCommand @BoundParameters @ArgumentList
+            # The original command has to run in the session state that called the mocked command. Run
+            # it from here and it runs in Pester's own module, whose scopes are a different lineage
+            # than the test's, so a -Scope on it never reaches the caller at all, at any number.
+            $boundForOriginal = $BoundParameters
+            if ($BoundParameters.ContainsKey('Scope')) {
+                $shiftedScope = Get-RoutedScopeValue -Command $Hook.OriginalCommand -Scope $BoundParameters['Scope']
+                if ($null -ne $shiftedScope) {
+                    $boundForOriginal = $BoundParameters.Clone()
+                    $boundForOriginal['Scope'] = $shiftedScope
+                }
             }
-            else {
-                & $Hook.OriginalCommand @BoundParameters @ArgumentList
+
+            $callOriginal = {
+                param ($______command, $______bound, $______args, $______input, $______pipe)
+                if ($______pipe) {
+                    # reproduce the original pipeline input; piping an empty collection would suppress the
+                    # output of commands that do not take pipeline input (e.g. Get-Date), so only pipe when
+                    # there is something to pipe.
+                    $______input | & $______command @______bound @______args
+                }
+                else {
+                    & $______command @______bound @______args
+                }
             }
+            $hasPipelineInput = $null -ne $InputObject -and @($InputObject).Count -gt 0
+            Invoke-InMockScope -SessionState $Hook.CallerSessionState -ScriptBlock $callOriginal -Arguments @($Hook.OriginalCommand, $boundForOriginal, $ArgumentList, $InputObject, $hasPipelineInput)
         }
         return
     }
 
     if ('End' -eq $FromBlock) {
+        # -Aggregate mock: the process block collected the pipeline and stashed the resolved
+        # behaviors and call history. Forward to the core so the end block can match once and run once
+        # over the whole input. (#2154)
+        if ($MockCallState['Aggregate']) {
+            Invoke-MockInternal @PSBoundParameters -Behaviors $MockCallState['AggregateBehaviors'] -CallHistory $MockCallState['AggregateCallHistory']
+            return
+        }
         if (-not $MockCallState.MatchedNoBehavior) {
             if ($PesterPreference.Debug.WriteDebugMessages.Value) {
                 Write-PesterDebugMessage -Scope MockCore "Mock for $CommandName was invoked from block $FromBlock, and matched at least one behavior, returning."

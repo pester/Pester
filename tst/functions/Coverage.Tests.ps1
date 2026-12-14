@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe 'Code Coverage Analysis' {
         BeforeAll {
             function Clear-WhiteSpace ($Text) {
@@ -308,22 +308,22 @@ InPesterModuleScope {
                                 <counter type="LINE" missed="0" covered="3" />
                                 <counter type="METHOD" missed="0" covered="1" />
                             </method>
-                            <method name="MyBaseClass" desc="()" line="31">
+                            <method name="MyBaseClass.MyBaseClass" desc="()" line="31">
                                 <counter type="INSTRUCTION" missed="0" covered="1" />
                                 <counter type="LINE" missed="0" covered="1" />
                                 <counter type="METHOD" missed="0" covered="1" />
                             </method>
-                            <method name="MyClass" desc="()" line="39">
+                            <method name="MyClass.MyClass" desc="()" line="39">
                                 <counter type="INSTRUCTION" missed="0" covered="1" />
                                 <counter type="LINE" missed="0" covered="1" />
                                 <counter type="METHOD" missed="0" covered="1" />
                             </method>
-                            <method name="MethodOne" desc="()" line="44">
+                            <method name="MyClass.MethodOne" desc="()" line="44">
                                 <counter type="INSTRUCTION" missed="0" covered="1" />
                                 <counter type="LINE" missed="0" covered="1" />
                                 <counter type="METHOD" missed="0" covered="1" />
                             </method>
-                            <method name="MethodTwo" desc="()" line="49">
+                            <method name="MyClass.MethodTwo" desc="()" line="49">
                                 <counter type="INSTRUCTION" missed="1" covered="0" />
                                 <counter type="LINE" missed="1" covered="0" />
                                 <counter type="METHOD" missed="1" covered="0" />
@@ -495,22 +495,22 @@ InPesterModuleScope {
                                                 <line number="22" hits="0" />
                                             </lines>
                                         </method>
-                                        <method name="MethodOne" signature="()">
-                                            <lines>
-                                                <line number="44" hits="1" />
-                                            </lines>
-                                        </method>
-                                        <method name="MethodTwo" signature="()">
-                                            <lines>
-                                                <line number="49" hits="0" />
-                                            </lines>
-                                        </method>
-                                        <method name="MyBaseClass" signature="()">
+                                        <method name="MyBaseClass.MyBaseClass" signature="()">
                                             <lines>
                                                 <line number="31" hits="1" />
                                             </lines>
                                         </method>
-                                        <method name="MyClass" signature="()">
+                                        <method name="MyClass.MethodOne" signature="()">
+                                            <lines>
+                                                <line number="44" hits="1" />
+                                            </lines>
+                                        </method>
+                                        <method name="MyClass.MethodTwo" signature="()">
+                                            <lines>
+                                                <line number="49" hits="0" />
+                                            </lines>
+                                        </method>
+                                        <method name="MyClass.MyClass" signature="()">
                                             <lines>
                                                 <line number="39" hits="1" />
                                             </lines>
@@ -593,6 +593,17 @@ InPesterModuleScope {
                     </packages>
                 </coverage>
                 ')
+            }
+
+            It 'Keeps a file that is not under the report root, instead of cutting or throwing (#3138)' {
+                # A covered file does not have to be under Run.RepoRoot: a repository in a deep
+                # worktree folder can cover a file under /tmp. The name was cut by length, which threw
+                # when the root was the longer of the two and cut into the path when it was not a
+                # prefix. JaCoCo leaves such a path alone and so does this now.
+                $unrelatedRoot = Join-Path $root ('deeper' * 20)
+                [String]$xml = Get-CoberturaReportXml -TotalMilliseconds 10000 -CoverageReport $coverageReport -ReportRoot $unrelatedRoot
+                $expected = (Join-Path $root 'TestScript.ps1').Replace('\', '/')
+                $xml | Should-BeLikeString "*$expected*"
             }
 
             It 'JaCoCo returns empty string when there are 0 analyzed commands' {
@@ -876,6 +887,73 @@ InPesterModuleScope {
                 }
             }
 
+            Context 'Methods with the same name in different classes using <description>' -Foreach @(
+                @{ UseBreakpoints = $true; Description = "breakpoints" }
+                @{ UseBreakpoints = $false; Description = "Profiler based cc" }
+            ) {
+                BeforeAll {
+                    $sameNameScriptPath = Join-Path -Path $root -ChildPath SameNameMethods.ps1
+                    Set-Content -Path $sameNameScriptPath -Value @'
+class Person {
+    # an explicit constructor avoids PowerShell/PowerShell#16874 in the profiler based run
+    Person() { }
+
+    [string] ToString() {
+        return 'person'
+    }
+}
+
+class Employee : Person {
+    [string] ToString() {
+        return 'employee'
+    }
+}
+
+$person = [Person]::new()
+$null = $person.ToString()
+'@
+
+                    $breakpoints = Enter-CoverageAnalysis -CodeCoverage $sameNameScriptPath -UseBreakpoints $UseBreakpoints
+
+                    if ($UseBreakpoints) {
+                        & $sameNameScriptPath
+                    }
+                    else {
+                        $patched, $tracer = Start-TraceScript $breakpoints
+                        try { & $sameNameScriptPath } finally { Stop-TraceScript -Patched $patched }
+                        $measure = $tracer.Hits
+                    }
+
+                    $coverageReport = Get-CoverageReport -CommandCoverage $breakpoints -Measure $measure
+                }
+
+                It 'JaCoCo reports each method under its class name' {
+                    [xml] $jaCoCoReportXml = Get-JaCoCoReportXml -CommandCoverage $breakpoints -TotalMilliseconds 10000 -CoverageReport $coverageReport -ReportRoot $TestDrive
+                    $methods = $jaCoCoReportXml.report.package.class.method
+                    $methods.name | Should-BeCollection @('Person.ToString', 'Employee.ToString', '<script>')
+                    $methods[0].line | Should-BeString '6'
+                    ($methods[0].counter | Where-Object type -EQ 'LINE').covered | Should-BeString '1'
+                    $methods[1].line | Should-BeString '12'
+                    ($methods[1].counter | Where-Object type -EQ 'LINE').missed | Should-BeString '1'
+                }
+
+                It 'Cobertura reports each method under its class name' {
+                    [xml] $coberturaReportXml = Get-CoberturaReportXml -TotalMilliseconds 10000 -CoverageReport $coverageReport -ReportRoot $TestDrive
+                    $methods = $coberturaReportXml.coverage.packages.package.classes.class.methods.method
+                    $methods.name | Should-BeCollection @('Employee.ToString', 'Person.ToString')
+                    $methods[0].lines.line.number | Should-BeString '12'
+                    $methods[0].lines.line.hits | Should-BeString '0'
+                    $methods[1].lines.line.number | Should-BeString '6'
+                    $methods[1].lines.line.hits | Should-BeString '1'
+                }
+
+                AfterAll {
+                    if ($UseBreakpoints) {
+                        Exit-CoverageAnalysis -CommandCoverage $breakpoints
+                    }
+                }
+            }
+
             Context 'Class wildcard resolution using <description>' -Foreach @(
                 @{ UseBreakpoints = $true; Description = "breakpoints" }
                 @{ UseBreakpoints = $false; Description = "Profiler based cc" }
@@ -1125,6 +1203,30 @@ InPesterModuleScope {
                 $coverageInfo = Get-CoverageInfoFromUserInput $path
                 $PesterTests = $coverageInfo | Select-Object -ExpandProperty Path
                 $PesterTests | Should-BeString $path
+            }
+            It 'Warns and returns no coverage info when a wildcard matches no paths' {
+                $missingPath = Join-Path -Path $root -ChildPath *.missing
+                $output = @(Get-CoverageInfoFromUserInput $missingPath 3>&1)
+                $warnings = @($output | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+                $warnings.Count | Should-Be 1
+                $warnings[0].Message | Should-BeString "CodeCoverage path '$missingPath' matched no paths and will be ignored."
+                $coverageInfo = $output | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] }
+                $coverageInfo | Should-BeNull
+            }
+            It 'Warns for an unmatched wildcard when another coverage path resolves' {
+                $missingPath = Join-Path -Path $root -ChildPath *.missing
+                $output = @(Get-CoverageInfoFromUserInput @{
+                    Path = @(
+                        $missingPath
+                        "$(Join-Path -Path $root -ChildPath *.psm1)"
+                    )
+                } 3>&1)
+                $warnings = @($output | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+                $warnings.Count | Should-Be 1
+                $warnings[0].Message | Should-BeString "CodeCoverage path '$missingPath' matched no paths and will be ignored."
+                $coverageInfo = $output | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] }
+                @($coverageInfo).Count | Should-Be 1
+                $coverageInfo.Path | Should-BeString $(Join-Path -Path $root -ChildPath TestScript.psm1)
             }
         }
         Context 'Using object-input' {

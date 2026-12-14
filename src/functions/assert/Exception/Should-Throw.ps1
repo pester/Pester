@@ -4,7 +4,9 @@
     Asserts that a script block throws an exception.
 
     .DESCRIPTION
-    This assertion executes the script block and expects it to throw. Optional filters let you match the exception type, message, or FullyQualifiedErrorId, and `-AllowNonTerminatingError` accepts non-terminating errors.
+    This assertion executes the script block and expects it to throw. Optional filters let you match the exception type, message, or FullyQualifiedErrorId.
+
+    The script block runs with `$ErrorActionPreference = 'Stop'`, so a non-terminating error inside it stops the script block and satisfies the assertion the same way a terminating error does. `-AllowNonTerminatingError` ignores non-terminating errors instead, so only a terminating error satisfies the assertion.
 
     .PARAMETER ScriptBlock
     The script block that should throw an exception.
@@ -19,7 +21,7 @@
     The FullyQualifiedErrorId that the exception should contain. `-like` wildcards are supported.
 
     .PARAMETER AllowNonTerminatingError
-    If set, the assertion will pass if a non-terminating error is thrown.
+    If set, non-terminating errors written by the script block are ignored and only a terminating error satisfies the assertion. The script block runs with `$ErrorActionPreference = 'Continue'`, so it keeps running past them. A script block that writes only a non-terminating error fails the assertion.
 
     .PARAMETER Because
     The reason why the input should be the expected value.
@@ -32,10 +34,17 @@
     { throw 'error' } | Should-Throw -ExceptionType 'System.Management.Automation.RuntimeException'
     { throw 'error' } | Should-Throw -FullyQualifiedErrorId 'RuntimeException'
     { throw 'error' } | Should-Throw -FullyQualifiedErrorId '*Exception'
-    { throw 'error' } | Should-Throw -AllowNonTerminatingError
     ```
 
     All of these assertions will pass.
+
+    .EXAMPLE
+    ```powershell
+    { Write-Error 'error' } | Should-Throw
+    { Write-Error 'ignored'; throw 'error' } | Should-Throw -AllowNonTerminatingError
+    ```
+
+    Both of these assertions will pass. The first script block stops on the non-terminating error, because it runs with `$ErrorActionPreference = 'Stop'`, and the assertion treats it as thrown. The second one ignores the non-terminating error, runs past it, and the assertion reports the terminating one.
 
     .EXAMPLE
     ```powershell
@@ -49,6 +58,8 @@
     Use the `-ErrorAction` parameter to control soft-assertion behavior for this assertion. `-ErrorAction Continue` records the failure and lets the rest of the test run (a soft assertion), while `-ErrorAction Stop` fails the test immediately, for example to guard a precondition before continuing.
 
     When `-ErrorAction` is not specified, the behavior comes from `Should.ErrorAction` in the configuration, which defaults to `Stop`. See https://pester.dev/docs/assertions/soft-assertions for more about soft assertions.
+
+    `-ErrorAction` decides what happens when this assertion fails. It is not the `$ErrorActionPreference` the script block runs with, which is described above.
 
     .LINK
     https://pester.dev/docs/commands/Should-Throw
@@ -86,7 +97,11 @@
         }
 
         $eap = [PSVariable]::new("erroractionpreference", $p)
-        $null = $ScriptBlock.InvokeWithContext($null, $eap, $null) 2>&1
+        # The redirect has to sit on a command and not on the assignment. On the assignment the
+        # non-terminating errors the script block writes escape it, and with
+        # -AllowNonTerminatingError they ended up in this function's own output, so the assertion
+        # returned the errors it is supposed to ignore next to the error record it reports (#3092).
+        $null = & { $ScriptBlock.InvokeWithContext($null, $eap, $null) } 2>&1
     }
     catch {
         $errorThrown = $true

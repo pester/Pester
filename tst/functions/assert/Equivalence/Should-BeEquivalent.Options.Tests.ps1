@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "Compare-Equivalent - Exclude path options" {
         Context "Full excluded paths" {
 

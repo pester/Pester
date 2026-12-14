@@ -27,12 +27,12 @@
         $Actual = $Actual -replace '^\s+|\s+$'
     }
 
-    if (-not $CaseSensitive) {
-        $Expected -eq $Actual
-    }
-    else {
-        $Expected -ceq $Actual
-    }
+    # Compare ordinally, character by character. -eq and -ceq compare strings with invariant culture
+    # rules, and on .NET 5+ (ICU) those skip characters that have no sort weight, such as ESC, NUL,
+    # the zero-width space and the soft hyphen, so "a$([char]27)b" -ceq "ab" is $true. An assertion
+    # has to see every character.
+    $comparison = if ($CaseSensitive) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+    [string]::Equals($Expected, $Actual, $comparison)
 }
 
 function Should-BeString {
@@ -41,7 +41,7 @@ function Should-BeString {
     Asserts that the actual value is equal to the expected value.
 
     .DESCRIPTION
-    The `Should-BeString` assertion compares the actual value to the expected value using the `-eq` operator. The `-eq` operator is case-insensitive by default, but you can make it case-sensitive by using the `-CaseSensitive` switch.
+    The `Should-BeString` assertion compares the actual value to the expected value character by character (an ordinal comparison), so control characters such as ESC are compared too. The comparison is case-insensitive by default, but you can make it case-sensitive by using the `-CaseSensitive` switch.
 
     .PARAMETER Expected
     The expected value.

@@ -108,13 +108,14 @@
         [System.Runtime.Serialization.Formatterservices]::GetUninitializedObject($Type)
     }
 
-    if ($null -ne $Properties) {
-        foreach ($property in $Properties.GetEnumerator()) {
-            if ($mock.PSObject.Properties.Item($property.Key)) {
-                $mock.PSObject.Properties.Remove($property.Key)
-            }
-            $mock.PSObject.Properties.Add([Pester.Factory]::CreateNoteProperty($property.Key, $property.Value))
-        }
+    if ($null -ne $Properties -and $Properties.Count -gt 0) {
+        # Add-Member keeps the value's PSObject, which a .NET call like CreateNoteProperty strips, and -PassThru returns the
+        # mock as a PSObject, so a nested mock's members survive Select-Object -ExpandProperty. See #2393.
+        $mock = & $SafeCommands['Add-Member'] -InputObject $mock -NotePropertyMembers $Properties -Force -PassThru -ErrorAction Stop
+    }
+    else {
+        # Wrapped either way, so a nested mock with only -Methods keeps them too.
+        $mock = [psobject]::AsPSObject($mock)
     }
 
     if ($null -ne $Methods) {

@@ -87,7 +87,7 @@ Describe "Cleanup when Remove-Item is mocked" {
     }
 }
 
-InPesterModuleScope {
+InModuleScope -ModuleName Pester {
     Describe "New-RandomTempDirectory" {
         It "creates randomly named directory" {
             $first = New-RandomTempDirectory
@@ -267,7 +267,7 @@ Describe 'Running Pester in Pester' {
 }
 
 # Tests problematic symlinks, but needs to run as admin
-# InPesterModuleScope {
+# InModuleScope -ModuleName Pester {
 
 #     Describe "Clear-TestDrive" {
 
