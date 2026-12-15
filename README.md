@@ -232,3 +232,8 @@ Support this project with your organization. Your logo will show up here with a 
 <a href="https://opencollective.com/Pester/organization/7/website"><img src="https://opencollective.com/Pester/organization/7/avatar.svg"></a>
 <a href="https://opencollective.com/Pester/organization/8/website"><img src="https://opencollective.com/Pester/organization/8/avatar.svg"></a>
 <a href="https://opencollective.com/Pester/organization/9/website"><img src="https://opencollective.com/Pester/organization/9/avatar.svg"></a>
+
+## See also
+
+Run Pester on source; obfuscate release bits with [PowerShell Pro Obfuscator](https://www.pelock.com/products/powershell-pro-obfuscator) (https://www.pelock.com/products/powershell-pro-obfuscator/download) for the same test plan on output.
+
