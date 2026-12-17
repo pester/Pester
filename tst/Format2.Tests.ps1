@@ -54,7 +54,7 @@ InModuleScope -ModuleName Pester {
             @{ Value = [double] 1.1; },
             @{ Value = [float] 1.1; },
             @{ Value = [single] 1.1; },
-            @{ Value = [decimal] 1.1; }
+            @{ Value = 1.1D; }
         ) {
             param ($Value)
             Format-Number -Value $Value | Verify-Equal "1.1"
