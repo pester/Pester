@@ -136,4 +136,56 @@ Describe "Should-BeLikeString" {
             $err.Exception.Message | Verify-Equal $Message
         }
     }
+
+    Context "Zero-weight characters are compared" {
+        It "Fails when the actual value has a character that the pattern does not. comparing '<actual>':'<expected>'" -TestCases @(
+            @{ Actual = "A$([char]27)(0B"; Expected = "A(0B" },
+            @{ Actual = "A$([char]27)(0B"; Expected = "A(0*" },
+            @{ Actual = "A$([char]27)(0B"; Expected = "A(0[B]" },
+            @{ Actual = "A$([char]0x200B)(0B"; Expected = "A(0B" }
+        ) {
+            param ($Actual, $Expected)
+            { Should-BeLikeString -Actual $Actual -Expected $Expected } | Verify-AssertionFailed
+            { Should-BeLikeString -Actual $Actual -Expected $Expected -CaseSensitive } | Verify-AssertionFailed
+        }
+
+        It "Passes when ? or * consume the extra character" {
+            Should-BeLikeString -Actual "A$([char]27)(0B" -Expected "A?(0B"
+            Should-BeLikeString -Actual "A$([char]27)(0B" -Expected "A*(0B"
+            Should-BeLikeString -Actual "A$([char]27)(0B" -Expected "A$([char]27)(0B" -CaseSensitive
+        }
+    }
+
+    Context "Wildcard syntax" {
+        It "Passes when '<actual>' is like '<expected>'" -TestCases @(
+            @{ Actual = "a.c"; Expected = "a.c" },
+            @{ Actual = "abc"; Expected = "a[a-c]c" },
+            @{ Actual = "abc"; Expected = "a[^x]c" },
+            @{ Actual = "a*c"; Expected = "a``*c" },
+            @{ Actual = "a?c"; Expected = "a``?c" },
+            @{ Actual = "a[c"; Expected = "a``[c" },
+            @{ Actual = "a-c"; Expected = "a[-]c" },
+            @{ Actual = "a]c"; Expected = "a[]]c" },
+            @{ Actual = "a`ncd"; Expected = "a*d" },
+            @{ Actual = "(a)+"; Expected = "(a)+" }
+        ) {
+            param ($Actual, $Expected)
+            Should-BeLikeString -Actual $Actual -Expected $Expected
+        }
+
+        It "Fails when '<actual>' is not like '<expected>'" -TestCases @(
+            @{ Actual = "abc"; Expected = "a``*c" },
+            @{ Actual = "abc"; Expected = "a``?c" },
+            @{ Actual = "abc"; Expected = "a[^b]c" },
+            @{ Actual = "adc"; Expected = "a[a-c]c" },
+            @{ Actual = "aac"; Expected = "a.c" }
+        ) {
+            param ($Actual, $Expected)
+            { Should-BeLikeString -Actual $Actual -Expected $Expected } | Verify-AssertionFailed
+        }
+
+        It "Still reports an invalid pattern" {
+            { Should-BeLikeString -Actual "abc" -Expected "a[bc" } | Verify-Throw
+        }
+    }
 }

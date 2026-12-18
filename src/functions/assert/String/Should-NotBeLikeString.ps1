@@ -5,12 +5,7 @@
         [switch]$CaseSensitive
     )
 
-    if (-not $CaseSensitive) {
-        $Actual -NotLike $Expected
-    }
-    else {
-        $actual -cNotLike $Expected
-    }
+    -not (Test-Like -Expected $Expected -Actual $Actual -CaseSensitive:$CaseSensitive)
 }
 
 function Get-NotLikeDefaultFailureMessage ([String]$Expected, $Actual, [switch]$CaseSensitive) {
@@ -27,7 +22,7 @@ function Should-NotBeLikeString {
     Asserts that the actual value is not like the expected value.
 
     .DESCRIPTION
-    The `Should-NotBeLikeString` assertion compares the actual value to the expected value using the `-notlike` operator. The `-notlike` operator is case-insensitive by default, but you can make it case-sensitive by using the `-CaseSensitive` switch.
+    The `Should-NotBeLikeString` assertion compares the actual value to the expected value using the same wildcards as the `-notlike` operator (`*`, `?`, `[a-z]` and the backtick escape). Characters are compared ordinally, so control characters such as ESC are compared too, which `-notlike` does not do. The comparison is case-insensitive by default, but you can make it case-sensitive by using the `-CaseSensitive` switch.
 
     .PARAMETER Expected
     The expected value.
