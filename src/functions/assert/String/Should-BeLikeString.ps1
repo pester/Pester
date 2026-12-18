@@ -1,16 +1,78 @@
-﻿function Test-Like {
+﻿function ConvertTo-OrdinalWildcardRegex {
+    # Translates a PowerShell wildcard pattern (* ? [set] and the backtick escape) to a regex, so the
+    # match can be done ordinally. -like and -clike use culture-aware comparison that skips characters
+    # with no sort weight, such as ESC or U+200B, so "A`e(0B" -like "A(0B" is true.
+    # Returns $null when a [ has no closing ], so the caller can let -like report the invalid pattern.
+    param (
+        [String]$Pattern
+    )
+
+    $sb = [System.Text.StringBuilder]::new('^')
+    $i = 0
+    while ($i -lt $Pattern.Length) {
+        $c = $Pattern[$i]
+        switch ($c) {
+            '*' { $null = $sb.Append('.*') }
+            '?' { $null = $sb.Append('.') }
+            '`' {
+                # backtick escapes the next character, a trailing backtick is taken literally
+                if ($i + 1 -lt $Pattern.Length) { $i++ }
+                $null = $sb.Append([regex]::Escape([string]$Pattern[$i]))
+            }
+            '[' {
+                $set = [System.Text.StringBuilder]::new('[')
+                $j = $i + 1
+                if ($j -lt $Pattern.Length -and $Pattern[$j] -eq '^') { $null = $set.Append('^'); $j++ }
+                $first = $true
+                $closed = $false
+                while ($j -lt $Pattern.Length) {
+                    $d = $Pattern[$j]
+                    if ($d -eq ']' -and -not $first) { $closed = $true; break }
+                    if ($d -eq '`' -and $j + 1 -lt $Pattern.Length) { $j++; $d = $Pattern[$j] }
+                    if ($d -eq '-' -and -not $first -and $j + 1 -lt $Pattern.Length -and $Pattern[$j + 1] -ne ']') {
+                        $null = $set.Append('-')
+                    }
+                    else {
+                        $null = $set.Append(([regex]::Escape([string]$d)).Replace(']', '\]').Replace('-', '\-').Replace('^', '\^'))
+                    }
+                    $first = $false
+                    $j++
+                }
+                if (-not $closed) { return $null }
+                $null = $sb.Append($set.ToString()).Append(']')
+                $i = $j
+            }
+            default { $null = $sb.Append([regex]::Escape([string]$c)) }
+        }
+        $i++
+    }
+
+    $sb.Append('$').ToString()
+}
+
+function Test-Like {
     param (
         [String]$Expected,
         $Actual,
         [switch]$CaseSensitive
     )
 
+    $regex = ConvertTo-OrdinalWildcardRegex -Pattern $Expected
+    if ($null -eq $regex) {
+        # invalid pattern, let -like report it the way it always did
+        if (-not $CaseSensitive) {
+            return $Actual -like $Expected
+        }
+        return $Actual -clike $Expected
+    }
+
+    # Singleline so that * and ? also match line breaks, like they do in -like
+    $options = [System.Text.RegularExpressions.RegexOptions]::Singleline -bor [System.Text.RegularExpressions.RegexOptions]::CultureInvariant
     if (-not $CaseSensitive) {
-        $Actual -like $Expected
+        $options = $options -bor [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
     }
-    else {
-        $Actual -clike $Expected
-    }
+
+    [regex]::IsMatch($Actual, $regex, $options)
 }
 
 function Should-BeLikeString {
@@ -19,7 +81,7 @@ function Should-BeLikeString {
     Asserts that the actual value is like the expected value.
 
     .DESCRIPTION
-    The `Should-BeLikeString` assertion compares the actual value to the expected value using the `-like` operator. The `-like` operator is case-insensitive by default, but you can make it case-sensitive by using the `-CaseSensitive` switch.
+    The `Should-BeLikeString` assertion compares the actual value to the expected value using the same wildcards as the `-like` operator (`*`, `?`, `[a-z]` and the backtick escape). Characters are compared ordinally, so control characters such as ESC are compared too, which `-like` does not do. The comparison is case-insensitive by default, but you can make it case-sensitive by using the `-CaseSensitive` switch.
 
     .PARAMETER Expected
     The expected value.

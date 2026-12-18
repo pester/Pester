@@ -125,4 +125,22 @@ Describe "Should-NotBeLikeString" {
             $err.Exception.Message | Verify-Equal $Message
         }
     }
+
+    Context "Zero-weight characters are compared" {
+        It "Passes when the actual value has a character that the pattern does not. comparing '<actual>':'<expected>'" -TestCases @(
+            @{ Actual = "A$([char]27)(0B"; Expected = "A(0B" },
+            @{ Actual = "A$([char]27)(0B"; Expected = "A(0*" },
+            @{ Actual = "A$([char]27)(0B"; Expected = "A(0[B]" },
+            @{ Actual = "A$([char]0x200B)(0B"; Expected = "A(0B" }
+        ) {
+            param ($Actual, $Expected)
+            Should-NotBeLikeString -Actual $Actual -Expected $Expected
+            Should-NotBeLikeString -Actual $Actual -Expected $Expected -CaseSensitive
+        }
+
+        It "Fails when ? or * consume the extra character" {
+            { Should-NotBeLikeString -Actual "A$([char]27)(0B" -Expected "A?(0B" } | Verify-AssertionFailed
+            { Should-NotBeLikeString -Actual "A$([char]27)(0B" -Expected "A*(0B" } | Verify-AssertionFailed
+        }
+    }
 }
