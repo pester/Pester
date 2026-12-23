@@ -1218,6 +1218,7 @@ function Invoke-ContainerDiscovery {
     # container's setup came from. The folder tree alone does not answer it, #pester:no-inherit
     # can cut the chain short.
     $root.BeforeContainerFile = [System.Collections.Generic.List[string]]@($BeforeContainerFile)
+    $root.FrameworkData.BeforeContainerFinished = $false
 
     Reset-PerContainerState -RootBlock $root
 
@@ -3134,7 +3135,7 @@ function Invoke-BlockContainer {
         foreach ($d in $BlockContainer.Data) {
             switch ($BlockContainer.Type) {
                 "ScriptBlock" {
-                    Invoke-InNewScriptScope -ScriptBlock { foreach ($private:setupFile in $BeforeContainerFile) { . $private:setupFile }; & $BlockContainer.Item @d } -SessionState $SessionState
+                    Invoke-InNewScriptScope -ScriptBlock { foreach ($private:setupFile in $BeforeContainerFile) { . $private:setupFile }; $state.CurrentBlock.FrameworkData.BeforeContainerFinished = $true; & $BlockContainer.Item @d } -SessionState $SessionState
                 }
                 "File" { Invoke-File -Path $BlockContainer.Item.PSPath -SessionState $SessionState -Data $d -BeforeContainerFile $BeforeContainerFile }
                 default { throw [System.ArgumentOutOfRangeException]"" }
@@ -3144,7 +3145,7 @@ function Invoke-BlockContainer {
     else {
         switch ($BlockContainer.Type) {
             "ScriptBlock" {
-                Invoke-InNewScriptScope -ScriptBlock { foreach ($private:setupFile in $BeforeContainerFile) { . $private:setupFile }; & $BlockContainer.Item } -SessionState $SessionState
+                Invoke-InNewScriptScope -ScriptBlock { foreach ($private:setupFile in $BeforeContainerFile) { . $private:setupFile }; $state.CurrentBlock.FrameworkData.BeforeContainerFinished = $true; & $BlockContainer.Item } -SessionState $SessionState
             }
             "File" { Invoke-File -Path $BlockContainer.Item.PSPath -SessionState $SessionState -BeforeContainerFile $BeforeContainerFile }
             default { throw [System.ArgumentOutOfRangeException]"" }
@@ -3213,7 +3214,7 @@ function Invoke-File {
     )
 
     $sb = {
-        param ($private:p, $private:d, $private:setupFiles)
+        param ($private:p, $private:d, $private:setupFiles, $private:frameworkData)
         # Dot-sourced into the same scope the test file is dot-sourced into, and before it, so the
         # setup behaves as if it were written at the top of the file: code at its top level runs
         # during discovery, and BeforeAll/AfterAll it declares register on this container's root
@@ -3222,6 +3223,7 @@ function Invoke-File {
         foreach ($private:setupFile in $private:setupFiles) {
             . $private:setupFile
         }
+        $private:frameworkData.BeforeContainerFinished = $true
         . $private:p @d
     }
 
@@ -3231,7 +3233,7 @@ function Invoke-File {
     $SessionStateInternal = $script:SessionStateInternalProperty.GetValue($SessionState, $null)
     $script:ScriptBlockSessionStateInternalProperty.SetValue($sb, $SessionStateInternal, $null)
 
-    & $sb $Path $Data $BeforeContainerFile
+    & $sb $Path $Data $BeforeContainerFile $state.CurrentBlock.FrameworkData
 }
 
 function New-ParametrizedTest () {
@@ -3283,6 +3285,11 @@ function Invoke-InNewScriptScope ([ScriptBlock] $ScriptBlock, $SessionState) {
 }
 
 function Add-MissingContainerParameters ($RootBlock, $Container, $CallingFunction) {
+    # Shared setup can call BeforeDiscovery before the container binds its parameters.
+    if (-not $RootBlock.FrameworkData.BeforeContainerFinished) {
+        return
+    }
+
     # Adds default values for container parameters not provided by the user.
     # Also adds real parameter name as variable in Run-phase when alias was used, just like normal PowerShell will.
 

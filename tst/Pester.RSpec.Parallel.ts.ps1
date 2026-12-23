@@ -317,6 +317,87 @@ Describe 'Module import' {
     }
 
     b "Pester.BeforeContainer.ps1 convention" {
+        foreach ($parallel in @($false, $true)) {
+            t "keeps file defaults with shared BeforeDiscovery (parallel: $parallel)" {
+                $folder = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().Guid)
+                $null = New-Item -ItemType Directory -Path $folder -Force
+                try {
+                    Set-Content -Path (Join-Path $folder 'Pester.BeforeContainer.ps1') -Value @'
+BeforeDiscovery {}
+BeforeAll { $observedGreeting = $Greeting }
+'@
+                    foreach ($greeting in @('first', 'second')) {
+                        $test = @'
+param ([string] $Greeting = 'GREETING')
+Describe 'Shared setup' {
+    It 'receives the file default in shared BeforeAll' {
+        $observedGreeting | Should-Be 'GREETING'
+    }
+}
+'@
+                        Set-Content -Path (Join-Path $folder "$greeting.Tests.ps1") -Value $test.Replace('GREETING', $greeting)
+                    }
+
+                    $c = [PesterConfiguration]::Default
+                    $c.Run.Path = $folder
+                    $c.Run.RepoRoot = $folder
+                    $c.Run.Parallel = $parallel
+                    $c.Run.PassThru = $true
+                    $c.Output.Verbosity = 'None'
+                    $r = Invoke-Pester -Configuration $c
+
+                    $r.PassedCount | Verify-Equal 2
+                    $r.FailedCount | Verify-Equal 0
+                    $r.FailedContainersCount | Verify-Equal 0
+                }
+                finally { Remove-Item -Path $folder -Recurse -Force }
+            }
+        }
+
+        foreach ($containerType in @('File', 'ScriptBlock')) {
+            t "collects $containerType defaults after shared setup and before container BeforeDiscovery" {
+                $folder = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().Guid)
+                $null = New-Item -ItemType Directory -Path $folder -Force
+                try {
+                    Set-Content -Path (Join-Path $folder 'Pester.BeforeContainer.ps1') -Value @'
+$Greeting = 'setup'
+BeforeDiscovery {}
+'@
+                    $test = {
+                        param ([string] $Greeting = 'hello')
+
+                        BeforeDiscovery { $Greeting = 'discovery' }
+                        BeforeAll { $observedGreeting = $Greeting }
+                        Describe 'Shared setup' {
+                            It 'retains the bound default during the run' {
+                                $observedGreeting | Should-Be 'hello'
+                                $Greeting | Should-Be 'hello'
+                            }
+                        }
+                    }
+                    $c = [PesterConfiguration]::Default
+                    if ($containerType -eq 'File') {
+                        $file = Join-Path $folder 'Example.Tests.ps1'
+                        Set-Content -Path $file -Value $test
+                        $c.Run.Container = @(New-PesterContainer -Path $file)
+                    }
+                    else {
+                        $c.Run.Container = @(New-PesterContainer -ScriptBlock $test)
+                    }
+                    $c.Run.RepoRoot = $folder
+                    $c.Run.PassThru = $true
+                    $c.Output.Verbosity = 'None'
+                    $r = Invoke-Pester -Configuration $c
+
+                    $r.PassedCount | Verify-Equal 1
+                    $r.FailedCount | Verify-Equal 0
+                    $r.FailedContainersCount | Verify-Equal 0
+                    $r.Containers[0].Data.Greeting | Verify-Equal 'hello'
+                }
+                finally { Remove-Item -Path $folder -Recurse -Force }
+            }
+        }
+
         t "runs the repo-root Pester.BeforeContainer.ps1 before each file in a sequential run" {
             $folder = New-BeforeContainerTestFolder
             try {
