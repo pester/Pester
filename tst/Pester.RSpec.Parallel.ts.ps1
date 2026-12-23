@@ -317,6 +317,59 @@ Describe 'Module import' {
     }
 
     b "Pester.BeforeContainer.ps1 convention" {
+        t "advanced setup scripts bind their own paths in file and scriptblock containers" {
+            $folder = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().Guid)
+            try {
+                $child = Join-Path $folder 'nested tests'
+                $null = New-Item -ItemType Directory -Path $child -Force
+                $setup = @'
+[CmdletBinding()]
+param (
+    [string] $DefaultPath = "$PSScriptRoot/data.ps1",
+    [string] $SetupPath = $PSCommandPath
+)
+
+if ($DefaultPath -ne "$PSScriptRoot/data.ps1" -or $SetupPath -ne $PSCommandPath) {
+    throw "Setup defaults resolved to '$DefaultPath' and '$SetupPath' in '$PSCommandPath'."
+}
+'@
+                Set-Content -LiteralPath (Join-Path $folder 'Pester.BeforeContainer.ps1') -Value @($setup, '$setupPaths = @($SetupPath)')
+                Set-Content -LiteralPath (Join-Path $child 'Pester.BeforeContainer.ps1') -Value @($setup, '$setupPaths += $SetupPath')
+                $testFile = Join-Path $child 'Example.Tests.ps1'
+                Set-Content -LiteralPath $testFile -Value @'
+if ($setupPaths.Count -ne 2) {
+    throw 'Expected both setup files in the file discovery scope.'
+}
+
+Describe 'File container' {
+    It 'runs' { $true | Should -BeTrue }
+}
+'@
+                $scriptBlock = {
+                    param ($Name = 'ScriptBlock container')
+                    Describe $Name {
+                        It 'runs' { $true | Should -BeTrue }
+                    }
+                }
+                $c = [PesterConfiguration]::Default
+                $c.Run.Container = @(
+                    (New-PesterContainer -Path $testFile)
+                    (New-PesterContainer -ScriptBlock $scriptBlock)
+                    (New-PesterContainer -ScriptBlock $scriptBlock -Data @{ Name = 'ScriptBlock container with data' })
+                )
+                $c.Run.RepoRoot = $folder
+                $c.Run.PassThru = $true
+                $c.Output.Verbosity = 'None'
+                $r = Invoke-Pester -Configuration $c
+
+                $r.Result | Verify-Equal 'Passed'
+                $r.PassedCount | Verify-Equal 3
+            }
+            finally {
+                if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+            }
+        }
+
         t "runs the repo-root Pester.BeforeContainer.ps1 before each file in a sequential run" {
             $folder = New-BeforeContainerTestFolder
             try {

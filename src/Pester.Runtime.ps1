@@ -3134,7 +3134,16 @@ function Invoke-BlockContainer {
         foreach ($d in $BlockContainer.Data) {
             switch ($BlockContainer.Type) {
                 "ScriptBlock" {
-                    Invoke-InNewScriptScope -ScriptBlock { foreach ($private:setupFile in $BeforeContainerFile) { . $private:setupFile }; & $BlockContainer.Item @d } -SessionState $SessionState
+                    Invoke-InNewScriptScope -ScriptBlock {
+                        foreach ($private:setupFile in $BeforeContainerFile) {
+                            . {
+                                $ExecutionContext.SessionState.PSVariable.Set('PSCommandPath', $private:setupFile)
+                                $ExecutionContext.SessionState.PSVariable.Set('PSScriptRoot', [System.IO.Path]::GetDirectoryName($private:setupFile))
+                                . $private:setupFile
+                            }
+                        }
+                        & $BlockContainer.Item @d
+                    } -SessionState $SessionState
                 }
                 "File" { Invoke-File -Path $BlockContainer.Item.PSPath -SessionState $SessionState -Data $d -BeforeContainerFile $BeforeContainerFile }
                 default { throw [System.ArgumentOutOfRangeException]"" }
@@ -3144,7 +3153,16 @@ function Invoke-BlockContainer {
     else {
         switch ($BlockContainer.Type) {
             "ScriptBlock" {
-                Invoke-InNewScriptScope -ScriptBlock { foreach ($private:setupFile in $BeforeContainerFile) { . $private:setupFile }; & $BlockContainer.Item } -SessionState $SessionState
+                Invoke-InNewScriptScope -ScriptBlock {
+                    foreach ($private:setupFile in $BeforeContainerFile) {
+                        . {
+                            $ExecutionContext.SessionState.PSVariable.Set('PSCommandPath', $private:setupFile)
+                            $ExecutionContext.SessionState.PSVariable.Set('PSScriptRoot', [System.IO.Path]::GetDirectoryName($private:setupFile))
+                            . $private:setupFile
+                        }
+                    }
+                    & $BlockContainer.Item
+                } -SessionState $SessionState
             }
             "File" { Invoke-File -Path $BlockContainer.Item.PSPath -SessionState $SessionState -BeforeContainerFile $BeforeContainerFile }
             default { throw [System.ArgumentOutOfRangeException]"" }
@@ -3220,7 +3238,13 @@ function Invoke-File {
         # block. The scope goes away with the container, so a folder's setup does not leak sideways
         # into the next container.
         foreach ($private:setupFile in $private:setupFiles) {
-            . $private:setupFile
+            # Windows PowerShell binds advanced-script defaults using the caller's path variables.
+            # Dot-sourcing a wrapper keeps setup in this scope and restores those variables on return.
+            . {
+                $ExecutionContext.SessionState.PSVariable.Set('PSCommandPath', $private:setupFile)
+                $ExecutionContext.SessionState.PSVariable.Set('PSScriptRoot', [System.IO.Path]::GetDirectoryName($private:setupFile))
+                . $private:setupFile
+            }
         }
         . $private:p @d
     }
