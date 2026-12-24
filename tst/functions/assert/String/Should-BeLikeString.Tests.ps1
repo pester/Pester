@@ -136,4 +136,57 @@ Describe "Should-BeLikeString" {
             $err.Exception.Message | Verify-Equal $Message
         }
     }
+
+    Context "Zero-weight characters are compared" {
+        It "Fails when the actual value has <name> that the pattern '<expected>' does not" -TestCases @(
+            @{ Name = "an ESC character"; Code = 27; Expected = "A(0B" },
+            @{ Name = "an ESC character"; Code = 27; Expected = "A(0*" },
+            @{ Name = "an ESC character"; Code = 27; Expected = "A(0[B]" },
+            @{ Name = "a zero-width space"; Code = 0x200B; Expected = "A(0B" }
+        ) {
+            param ($Code, $Expected)
+            $actual = "A$([char]$Code)(0B"
+            { Should-BeLikeString -Actual $actual -Expected $Expected } | Verify-AssertionFailed
+            { Should-BeLikeString -Actual $actual -Expected $Expected -CaseSensitive } | Verify-AssertionFailed
+        }
+
+        It "Passes when ? or * consume the extra character" {
+            Should-BeLikeString -Actual "A$([char]27)(0B" -Expected "A?(0B"
+            Should-BeLikeString -Actual "A$([char]27)(0B" -Expected "A*(0B"
+            Should-BeLikeString -Actual "A$([char]27)(0B" -Expected "A$([char]27)(0B" -CaseSensitive
+        }
+    }
+
+    Context "Wildcard syntax" {
+        It "Passes when '<actual>' is like '<expected>'" -TestCases @(
+            @{ Actual = "a.c"; Expected = "a.c" },
+            @{ Actual = "abc"; Expected = "a[a-c]c" },
+            @{ Actual = "abc"; Expected = "a[^x]c" },
+            @{ Actual = "a*c"; Expected = "a``*c" },
+            @{ Actual = "a?c"; Expected = "a``?c" },
+            @{ Actual = "a[c"; Expected = "a``[c" },
+            @{ Actual = "a-c"; Expected = "a[-]c" },
+            @{ Actual = "a]c"; Expected = "a[]]c" },
+            @{ Actual = "a`ncd"; Expected = "a*d" },
+            @{ Actual = "(a)+"; Expected = "(a)+" }
+        ) {
+            param ($Actual, $Expected)
+            Should-BeLikeString -Actual $Actual -Expected $Expected
+        }
+
+        It "Fails when '<actual>' is not like '<expected>'" -TestCases @(
+            @{ Actual = "abc"; Expected = "a``*c" },
+            @{ Actual = "abc"; Expected = "a``?c" },
+            @{ Actual = "abc"; Expected = "a[^b]c" },
+            @{ Actual = "adc"; Expected = "a[a-c]c" },
+            @{ Actual = "aac"; Expected = "a.c" }
+        ) {
+            param ($Actual, $Expected)
+            { Should-BeLikeString -Actual $Actual -Expected $Expected } | Verify-AssertionFailed
+        }
+
+        It "Still reports an invalid pattern" {
+            { Should-BeLikeString -Actual "abc" -Expected "a[bc" } | Verify-Throw
+        }
+    }
 }
