@@ -138,15 +138,16 @@ Describe "Should-BeLikeString" {
     }
 
     Context "Zero-weight characters are compared" {
-        It "Fails when the actual value has a character that the pattern does not. comparing '<actual>':'<expected>'" -TestCases @(
-            @{ Actual = "A$([char]27)(0B"; Expected = "A(0B" },
-            @{ Actual = "A$([char]27)(0B"; Expected = "A(0*" },
-            @{ Actual = "A$([char]27)(0B"; Expected = "A(0[B]" },
-            @{ Actual = "A$([char]0x200B)(0B"; Expected = "A(0B" }
+        It "Fails when the actual value has <name> that the pattern '<expected>' does not" -TestCases @(
+            @{ Name = "an ESC character"; Code = 27; Expected = "A(0B" },
+            @{ Name = "an ESC character"; Code = 27; Expected = "A(0*" },
+            @{ Name = "an ESC character"; Code = 27; Expected = "A(0[B]" },
+            @{ Name = "a zero-width space"; Code = 0x200B; Expected = "A(0B" }
         ) {
-            param ($Actual, $Expected)
-            { Should-BeLikeString -Actual $Actual -Expected $Expected } | Verify-AssertionFailed
-            { Should-BeLikeString -Actual $Actual -Expected $Expected -CaseSensitive } | Verify-AssertionFailed
+            param ($Code, $Expected)
+            $actual = "A$([char]$Code)(0B"
+            { Should-BeLikeString -Actual $actual -Expected $Expected } | Verify-AssertionFailed
+            { Should-BeLikeString -Actual $actual -Expected $Expected -CaseSensitive } | Verify-AssertionFailed
         }
 
         It "Passes when ? or * consume the extra character" {
