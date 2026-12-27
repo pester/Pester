@@ -344,7 +344,11 @@ foreach ($f in $files) {
     }
 }
 
-$sb.ToString() | Set-Content "$PSScriptRoot/bin/Pester.psm1" -Encoding UTF8
+# Without BOM the Authenticode hash of a file with non-ASCII characters depends on the system locale,
+# and the signature is reported as HashMismatch on systems that use a different one than the signing system.
+# In older versions utf8 means with BOM.
+$psm1Encoding = if ($PSVersionTable.PSVersion.Major -ge 6) { 'utf8BOM' } else { 'utf8' }
+$sb.ToString() | Set-Content "$PSScriptRoot/bin/Pester.psm1" -Encoding $psm1Encoding
 
 $powershell = Get-Process -Id $PID | Select-Object -ExpandProperty Path
 
