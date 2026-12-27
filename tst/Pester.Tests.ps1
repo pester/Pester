@@ -110,6 +110,12 @@ Describe 'Module packaging' {
     It 'ships the script-scope helper as Pester.ScriptScope.ps1' {
         (Join-Path $pesterRoot 'Pester.ScriptScope.ps1') | Should -Exist
     }
+
+    # Issue #3155: without BOM the Authenticode hash depends on the system locale.
+    It 'ships Pester.psm1 as UTF-8 with BOM' {
+        $bytes = [System.IO.File]::ReadAllBytes((Join-Path $pesterRoot 'Pester.psm1'))
+        $bytes[0..2] | Should -Be 0xEF, 0xBB, 0xBF
+    }
 }
 
 InModuleScope -ModuleName Pester {
