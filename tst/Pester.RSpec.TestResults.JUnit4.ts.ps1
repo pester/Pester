@@ -344,6 +344,37 @@ i -PassThru:$PassThru {
             $xmlResult.Schemas.Add($null, $schemaPath) > $null
             $xmlResult.Validate( { throw $args[1].Exception })
         }
+
+        t 'replaces characters that are not allowed in XML' {
+            # ESC, NUL, U+FFFF and half of a surrogate pair are not allowed in XML, the emoji and the tab are.
+            $sb = {
+                $chars = "$([char]0x1B)$([char]0)$([char]0xFFFF)$([char]0xD83D)😀`t."
+
+                Describe "Describe $chars" {
+                    It "Failed $chars" -TestCases @{ Value = $chars } {
+                        throw "error $Value"
+                    }
+
+                    It 'Skipped' -TestCases @{ Value = $chars } {
+                        Set-ItResult -Skipped -Because $Value
+                    }
+                }
+            }
+            $escaped = "␛␀\uFFFF\uD83D😀`t."
+
+            $r = Invoke-Pester -Configuration ([PesterConfiguration]@{ Run = @{ ScriptBlock = $sb; PassThru = $true }; Output = @{ Verbosity = 'None' } })
+
+            $xmlResult = [xml] ($r | ConvertTo-JUnitReport)
+
+            $xmlResult.Schemas.Add($null, $schemaPath) > $null
+            $xmlResult.Validate( { throw $args[1].Exception })
+
+            $failed, $skipped = $xmlResult.testsuites.testsuite.testcase
+            $failed.name | Verify-Equal "Describe $escaped.Failed $escaped"
+            $failed.classname | Verify-Equal "Describe $escaped"
+            $failed.failure.message | Verify-Equal "RuntimeException: error $escaped"
+            $skipped.skipped.message | Verify-Like "*$escaped"
+        }
     }
 
     b "When a container fails during discovery it is reported" {

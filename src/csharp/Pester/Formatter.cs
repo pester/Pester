@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Text;
+using System.Xml;
 
 namespace Pester
 {
@@ -83,6 +84,54 @@ namespace Pester
             }
 
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// Replaces the characters that XML 1.0 does not allow, so <paramref name="value"/>
+        /// can be written to an XML report.
+        ///
+        /// C0 controls are replaced with the matching Unicode "Control Pictures" code point.
+        /// U+FFFE, U+FFFF and unpaired surrogates have no picture glyph, so they are rendered
+        /// as an explicit "\uXXXX" escape. Everything else is kept, including tab, CR, LF and
+        /// valid surrogate pairs such as emoji.
+        /// </summary>
+        public static string EscapeInvalidXmlChars(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return value;
+            }
+
+            // Only allocated once there is something to replace.
+            StringBuilder sb = null;
+
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (XmlConvert.IsXmlChar(c))
+                {
+                    sb?.Append(c);
+                }
+                else if (i + 1 < value.Length && XmlConvert.IsXmlSurrogatePair(value[i + 1], c))
+                {
+                    sb?.Append(c).Append(value[i + 1]);
+                    i++;
+                }
+                else
+                {
+                    sb ??= new StringBuilder(value, 0, i, value.Length + 8);
+                    if (c <= 0x1F)
+                    {
+                        sb.Append((char)(c + 0x2400));
+                    }
+                    else
+                    {
+                        sb.Append("\\u").Append(((int)c).ToString("X4"));
+                    }
+                }
+            }
+
+            return sb == null ? value : sb.ToString();
         }
     }
 }
