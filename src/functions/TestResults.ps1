@@ -226,7 +226,7 @@ function Export-XmlReport {
     $xmlWriter = $null
     try {
         $xmlFile = [IO.File]::Create($Path)
-        $xmlWriter = [Xml.XmlWriter]::Create($xmlFile, $settings)
+        $xmlWriter = [Pester.EscapingXmlWriter]::new([Xml.XmlWriter]::Create($xmlFile, $settings))
 
         switch ($Format) {
             'NUnitXml' {
@@ -340,7 +340,7 @@ function ConvertTo-NUnitReport {
     $xmlWriter = $null
     try {
         $stringWriter = [IO.StringWriter]::new()
-        $xmlWriter = [Xml.XmlWriter]::Create($stringWriter, $settings)
+        $xmlWriter = [Pester.EscapingXmlWriter]::new([Xml.XmlWriter]::Create($stringWriter, $settings))
 
         switch ($Format) {
             'NUnit2.5' {
@@ -428,7 +428,7 @@ function ConvertTo-JUnitReport {
     $xmlWriter = $null
     try {
         $stringWriter = [IO.StringWriter]::new()
-        $xmlWriter = [Xml.XmlWriter]::Create($stringWriter, $settings)
+        $xmlWriter = [Pester.EscapingXmlWriter]::new([Xml.XmlWriter]::Create($stringWriter, $settings))
 
         Write-JUnitReport -XmlWriter $xmlWriter -Result $Result
 

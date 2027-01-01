@@ -374,6 +374,45 @@ i -PassThru:$PassThru {
             $message[1] | Verify-Equal "Ring the bell␇"
         }
 
+        t 'replaces characters that are not allowed in XML' {
+            # ESC, NUL, U+FFFF and half of a surrogate pair are not allowed in XML, the emoji and the tab are.
+            $sb = {
+                $chars = "$([char]0x1B)$([char]0)$([char]0xFFFF)$([char]0xD83D)😀`t."
+
+                Describe "Describe $chars" -Tag "tag $chars" {
+                    It "Failed $chars" -TestCases @{ Value = $chars } {
+                        "output $Value"
+                        throw "error $Value"
+                    }
+
+                    It 'Skipped' -TestCases @{ Value = $chars } {
+                        Set-ItResult -Skipped -Because $Value
+                    }
+                }
+            }
+            $escaped = "␛␀\uFFFF\uD83D😀`t."
+
+            $r = Invoke-Pester -Configuration ([PesterConfiguration]@{ Run = @{ ScriptBlock = $sb; PassThru = $true }; Output = @{ Verbosity = 'None' } })
+
+            $xmlResult = [xml] ($r | ConvertTo-NUnitReport -Format NUnit3)
+
+            $xmlResult.Schemas.XmlResolver = New-Object System.Xml.XmlUrlResolver
+            $xmlResult.Schemas.Add($null, $schemaPath) > $null
+            $xmlResult.Validate({ throw $args[1].Exception })
+
+            $xmlDescribe = $xmlResult.'test-run'.'test-suite'.'test-suite'
+            $xmlDescribe.name | Verify-Equal "Describe $escaped"
+            ($xmlDescribe.properties.property | Where-Object name -EQ 'Category').value | Verify-Equal "tag $escaped"
+
+            $failed = $xmlDescribe.SelectSingleNode('.//test-case[failure]')
+            $skipped = $xmlDescribe.SelectSingleNode('.//test-case[reason]')
+            $failed.methodname | Verify-Equal "Failed $escaped"
+            $failed.properties.property.value | Verify-Equal $escaped
+            $failed.failure.message.'#cdata-section' | Verify-Equal "RuntimeException: error $escaped"
+            $failed.output.'#cdata-section' | Verify-Equal "output $escaped"
+            $skipped.reason.message.'#cdata-section' | Verify-Like "*$escaped"
+        }
+
         t 'should use TestResult.TestSuiteName configuration value as name-attribute for run and root Assembly test-suite' {
             $sb = {
                 Describe 'Describe' {
@@ -971,6 +1010,36 @@ i -PassThru:$PassThru {
                 if (Test-Path $xml) {
                     Remove-Item $xml -Force -ErrorAction Ignore
                 }
+            }
+        }
+
+        t 'Writes the whole report when a test name has a character that is not allowed in XML' {
+            $sb = {
+                Describe 'Describe' {
+                    It "First $([char]0x1B)" { }
+                    It 'Second' { }
+                }
+            }
+
+            $xml = [IO.Path]::GetTempFileName()
+            try {
+                Invoke-Pester -Configuration ([PesterConfiguration]@{
+                        Run        = @{ ScriptBlock = $sb }
+                        Output     = @{ Verbosity = 'None' }
+                        TestResult = @{
+                            Enabled      = $true
+                            OutputFormat = 'NUnit3'
+                            OutputPath   = $xml
+                        }
+                    })
+
+                $xmlResult = [xml](Get-Content $xml -Raw -Encoding UTF8)
+                $xmlTestCases = $xmlResult.'test-run'.'test-suite'.'test-suite'.'test-case'
+                $xmlTestCases[0].methodname | Verify-Equal 'First ␛'
+                $xmlTestCases[1].methodname | Verify-Equal 'Second'
+            }
+            finally {
+                Remove-Item $xml -Force -ErrorAction Ignore
             }
         }
     }
