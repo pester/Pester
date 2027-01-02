@@ -344,7 +344,12 @@ foreach ($f in $files) {
     }
 }
 
-$sb.ToString() | Set-Content "$PSScriptRoot/bin/Pester.psm1" -Encoding UTF8
+# Authenticode hashes a BOM-less script using the verifying machine's ANSI code page,
+# so a module with any non-ASCII character fails verification when that code page
+# differs from the one used when signing. Write the BOM to pin the encoding.
+# In older versions utf8 means with BOM.
+$psm1Encoding = if ($PSVersionTable.PSVersion.Major -ge 7) { 'utf8BOM' } else { 'utf8' }
+$sb.ToString() | Set-Content "$PSScriptRoot/bin/Pester.psm1" -Encoding $psm1Encoding
 
 $powershell = Get-Process -Id $PID | Select-Object -ExpandProperty Path
 

@@ -98,6 +98,31 @@ In all cases, except for version 3.4.0 that was signed directly by Microsoft, th
 
 To successfully update the module when certificate changed, you need to provide `-SkipPublisherCheck` to the `Install-Module` command.
 
+### `Pester.psm1` reports `HashMismatch`
+
+`Get-AuthenticodeSignature` reports `HashMismatch` for `Pester.psm1` on some machines, while every
+other signed file in the module reports `Valid`. The file is not modified. Get its `SHA256` and
+compare it against the package on the PowerShell Gallery, it will match. For 5.9.1:
+
+```powershell
+Get-FileHash ./Pester.psm1 -Algorithm SHA256 | Format-List Algorithm, Hash
+
+# Algorithm : SHA256
+# Hash      : AEE3FA3F345C9ED25F62BBB3D3584637AC31864E18077D541664BFC01EF22ACB
+```
+
+The cause is the encoding of the built file, not the signature. `Pester.psm1` was written without a
+UTF-8 BOM, and it contains a few non-ASCII characters. Authenticode decodes a script file that has
+no BOM using the ANSI code page of the machine that runs the check, so the text it hashes is not the
+text that was hashed when the release was signed. The check then fails on any machine whose ANSI
+code page is not the one used for signing, for example when the Windows option "Use Unicode UTF-8
+for worldwide language support" is on, which sets the code page to `65001`.
+
+`Pester.psd1` has a BOM, so its encoding is not in question, and it reports `Valid` everywhere.
+
+The module is now built with a BOM. 5.7.1, 5.9.1 and 6.3.0 are affected, and the signatures of
+released files cannot be corrected in place, the files would have to be signed again.
+
 ## Features
 
 ### Test runner
